@@ -56,7 +56,7 @@ export const useAuthStore = defineStore('auth', {
 
     async logout() {
       try {
-        await api.post('/logout')
+        await api.post('/logout', null, { skipAuthRedirect: true })
       } catch {
         // token may already be invalid — clear locally regardless
       }

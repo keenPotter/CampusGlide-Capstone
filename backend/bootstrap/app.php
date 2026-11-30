@@ -17,6 +17,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('trips:complete-finished')->everyMinute()->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->redirectGuestsTo(function (Request $request) {
+            return $request->is('api/*') ? null : '/login';
+        });
+
         $middleware->alias([
             'audit' => \App\Http\Middleware\AuditLogMiddleware::class,
             'role' => \App\Http\Middleware\EnsureUserHasRole::class,
