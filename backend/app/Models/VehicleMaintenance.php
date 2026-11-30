@@ -28,6 +28,8 @@ class VehicleMaintenance extends Model
         'cancelled',
     ];
 
+    public const BLOCKING_STATUSES = ['scheduled', 'in_progress'];
+
     // Column names match the database exactly — no renaming.
     protected $fillable = [
         'vehicle_id',

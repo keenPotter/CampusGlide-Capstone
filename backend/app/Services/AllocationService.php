@@ -7,6 +7,7 @@ use App\Models\Driver;
 use App\Models\RescheduleRequest;
 use App\Models\Trip;
 use App\Models\Vehicle;
+use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -385,7 +386,29 @@ class AllocationService
             $mark($drivers, (int) $trip->driver_id, $trip);
         }
 
+        foreach ($this->maintenanceLogsBetweenDates($startDate, $endDate)->get() as $maintenance) {
+            $vehicles[$maintenance->vehicle_id] ??= $maintenance->status === 'in_progress'
+                ? 'Maintenance in progress on this date'
+                : 'Scheduled maintenance on this date';
+        }
+
         return ['vehicles' => $vehicles, 'drivers' => $drivers];
+    }
+
+    /**
+     * A maintenance record has a date but no time range, so it blocks the vehicle for that full day.
+     */
+    public function assertMaintenanceDateDoesNotOverlapTrip(int $vehicleId, string $date): void
+    {
+        $trip = $this->busyTrips($date, $date)
+            ->where('trips.vehicle_id', $vehicleId)
+            ->first();
+
+        if ($trip) {
+            throw ValidationException::withMessages([
+                'date_performed' => "This vehicle already has an active trip on {$date} and cannot be scheduled for maintenance that day.",
+            ]);
+        }
     }
 
     /**
@@ -494,6 +517,22 @@ class AllocationService
         ?string $startTime = null,
         ?string $endTime = null
     ): void {
+        $maintenance = $this->maintenanceLogsBetweenDates($startDate, $endDate)
+            ->where('vehicle_id', $vehicleId)
+            ->orderBy('maintenance_date')
+            ->first();
+
+        if ($maintenance) {
+            $date = $maintenance->maintenance_date->toDateString();
+            $reason = $maintenance->status === 'in_progress'
+                ? 'has maintenance in progress'
+                : 'has scheduled maintenance';
+
+            throw ValidationException::withMessages([
+                'vehicle_id' => "This vehicle {$reason} on {$date} and cannot be assigned for a trip that day.",
+            ]);
+        }
+
         $conflicts = [];
 
         foreach (['vehicle_id' => $vehicleId, 'driver_id' => $driverId] as $column => $id) {
@@ -530,6 +569,13 @@ class AllocationService
             'conflict' => $conflicts[0],
             'conflicts' => $conflicts,
         ], 422));
+    }
+
+    private function maintenanceLogsBetweenDates(string $startDate, string $endDate): Builder
+    {
+        return VehicleMaintenance::query()
+            ->whereIn('status', VehicleMaintenance::BLOCKING_STATUSES)
+            ->whereBetween('maintenance_date', [$startDate, $endDate]);
     }
 
     /**
