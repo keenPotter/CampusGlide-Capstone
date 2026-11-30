@@ -8,11 +8,16 @@ class StoreOnSiteVehicleRequestRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('administrator', 'staff') ?? false;
     }
 
     public function rules(): array
     {
+        $returnTimeRules = ['required', 'date_format:H:i'];
+        if ($this->input('trip_end_date') === $this->input('trip_date')) {
+            $returnTimeRules[] = 'after:departure_time';
+        }
+
         return [
             'requester_name' => ['required', 'string', 'max:255'],
             'requester_department' => ['required', 'string', 'max:255'],
@@ -23,7 +28,7 @@ class StoreOnSiteVehicleRequestRequest extends FormRequest
             'trip_end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:trip_date'],
             'trip_type' => ['required', 'in:inclusive,exclusive'],
             'departure_time' => ['required', 'date_format:H:i'],
-            'estimated_return_time' => ['required', 'date_format:H:i', 'after:departure_time'],
+            'estimated_return_time' => $returnTimeRules,
             'passengers' => ['required', 'string', 'max:255'],
             'number_of_passengers' => ['required', 'integer', 'min:1'],
             'vehicle_id' => ['nullable', 'required_with:driver_id', 'integer', 'exists:vehicles,id'],

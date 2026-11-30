@@ -50,6 +50,72 @@ class OnSiteVehicleRequestTest extends TestCase
             ->assertJsonPath('data.0.requester_name', 'Jordan Lee');
     }
 
+    public function test_on_site_request_allows_return_time_before_departure_on_a_later_date(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $startDate = now()->addDays(3)->toDateString();
+
+        $response = $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'trip_date' => $startDate,
+                'trip_end_date' => now()->addDays(4)->toDateString(),
+                'departure_time' => '15:00',
+                'estimated_return_time' => '13:00',
+            ])
+            ->assertCreated();
+
+        $this->assertSame('13:00', substr($response->json('data.return_time'), 0, 5));
+    }
+
+    public function test_on_site_request_still_requires_a_later_return_time_on_the_same_date(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'departure_time' => '15:00',
+                'estimated_return_time' => '13:00',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('estimated_return_time');
+    }
+
+    public function test_allocation_options_accept_earlier_return_time_for_a_later_end_date(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $startDate = now()->addDays(3)->toDateString();
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/allocation-options?' . http_build_query([
+                'start_date' => $startDate,
+                'end_date' => now()->addDays(4)->toDateString(),
+                'start_time' => '15:00',
+                'end_time' => '13:00',
+                'skip_completion' => 1,
+            ]))
+            ->assertOk()
+            ->assertJsonStructure(['vehicles', 'drivers']);
+    }
+
+    public function test_allocation_options_reject_earlier_return_time_on_the_same_date(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(3)->toDateString();
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/allocation-options?' . http_build_query([
+                'start_date' => $date,
+                'end_date' => $date,
+                'start_time' => '15:00',
+                'end_time' => '13:00',
+                'skip_completion' => 1,
+            ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('end_time');
+    }
+
     public function test_administrator_can_immediately_schedule_an_on_site_request(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);

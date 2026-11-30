@@ -10,7 +10,7 @@ class UpdateMaintenanceLogRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('administrator', 'staff') ?? false;
     }
 
     // If only next_due_date is sent, compare it with the saved maintenance date.

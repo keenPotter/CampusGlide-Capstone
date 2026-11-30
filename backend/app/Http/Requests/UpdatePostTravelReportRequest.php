@@ -8,7 +8,7 @@ class UpdatePostTravelReportRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('administrator', 'staff') ?? false;
     }
 
     // If only travel_date_to is sent, compare it with the saved travel_date_from.

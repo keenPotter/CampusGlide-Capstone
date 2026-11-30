@@ -8,8 +8,7 @@ class StoreAllocationRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // Only administrators can assign a vehicle and driver.
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('administrator', 'staff') ?? false;
     }
 
     public function rules(): array

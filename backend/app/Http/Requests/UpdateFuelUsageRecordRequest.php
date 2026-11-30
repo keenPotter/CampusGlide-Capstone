@@ -8,7 +8,7 @@ class UpdateFuelUsageRecordRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('administrator', 'staff') ?? false;
     }
 
     public function rules(): array

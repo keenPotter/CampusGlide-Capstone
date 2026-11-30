@@ -10,7 +10,7 @@ class UpdateVehicleRequestStatusRequest extends FormRequest
     {
         $vehicleRequest = $this->route('vehicleRequest');
 
-        return $this->user()?->hasRole('administrator')
+        return $this->user()?->hasRole('administrator', 'staff')
             && $vehicleRequest
             && $vehicleRequest->status === 'pending';
     }
