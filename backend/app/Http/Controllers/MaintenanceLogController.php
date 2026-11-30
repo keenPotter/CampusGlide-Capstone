@@ -6,11 +6,16 @@ use App\Http\Requests\StoreMaintenanceLogRequest;
 use App\Http\Requests\UpdateMaintenanceLogRequest;
 use App\Http\Resources\MaintenanceLogResource;
 use App\Models\VehicleMaintenance;
+use App\Services\AllocationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class MaintenanceLogController extends Controller
 {
+    public function __construct(private AllocationService $allocations)
+    {
+    }
+
     private const VEHICLE_COLUMNS = 'vehicle:id,plate_number,vehicle_model,mileage,status';
 
     /**
@@ -110,6 +115,13 @@ class MaintenanceLogController extends Controller
         }
 
         $log = DB::transaction(function () use ($columns, $isCompleted) {
+            if (in_array($columns['status'], VehicleMaintenance::BLOCKING_STATUSES, true)) {
+                $this->allocations->assertMaintenanceDateDoesNotOverlapTrip(
+                    (int) $columns['vehicle_id'],
+                    $columns['maintenance_date']
+                );
+            }
+
             $log = VehicleMaintenance::create($columns);
             $log->load(self::VEHICLE_COLUMNS);
 
@@ -140,7 +152,16 @@ class MaintenanceLogController extends Controller
             $columns['completion_date'] = now()->toDateString();
         }
 
-        DB::transaction(function () use ($maintenanceLog, $columns, $isCompleting) {
+        $vehicleId = (int) ($columns['vehicle_id'] ?? $maintenanceLog->vehicle_id);
+        $maintenanceDate = $columns['maintenance_date']
+            ?? $maintenanceLog->maintenance_date->toDateString();
+        $status = $columns['status'] ?? $maintenanceLog->status;
+
+        DB::transaction(function () use ($maintenanceLog, $columns, $isCompleting, $vehicleId, $maintenanceDate, $status) {
+            if (in_array($status, VehicleMaintenance::BLOCKING_STATUSES, true)) {
+                $this->allocations->assertMaintenanceDateDoesNotOverlapTrip($vehicleId, $maintenanceDate);
+            }
+
             $maintenanceLog->update($columns);
             $maintenanceLog->load(self::VEHICLE_COLUMNS);
 
