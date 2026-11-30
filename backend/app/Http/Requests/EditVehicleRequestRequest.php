@@ -18,7 +18,16 @@ class EditVehicleRequestRequest extends FormRequest
     public function rules(): array
     {
         // A reason is required only when the request is already approved.
-        $isApproved = $this->route('vehicleRequest')?->status === 'approved';
+        $vehicleRequest = $this->route('vehicleRequest');
+        $isApproved = $vehicleRequest?->status === 'approved';
+        $tripDate = $this->input('trip_date') ?? $vehicleRequest?->trip_date?->toDateString();
+        $tripEndDate = $this->input('trip_end_date')
+            ?? $vehicleRequest?->trip_end_date?->toDateString()
+            ?? $tripDate;
+        $returnTimeRules = [$isApproved ? 'nullable' : 'required', 'date_format:H:i'];
+        if ($tripDate === $tripEndDate) {
+            $returnTimeRules[] = 'after:departure_time';
+        }
 
         return [
             'trip_date' => [$isApproved ? 'required' : 'required', 'date'],
@@ -27,7 +36,7 @@ class EditVehicleRequestRequest extends FormRequest
             'departure_time' => ['required', 'date_format:H:i'],
             'destination' => [$isApproved ? 'nullable' : 'required', 'string', 'max:255'],
             'purpose' => [$isApproved ? 'nullable' : 'required', 'string', 'max:255'],
-            'estimated_return_time' => [$isApproved ? 'nullable' : 'required', 'date_format:H:i', 'after:departure_time'],
+            'estimated_return_time' => $returnTimeRules,
             'passengers' => [$isApproved ? 'nullable' : 'required', 'string', 'max:255'],
             'number_of_passengers' => [$isApproved ? 'nullable' : 'required', 'integer', 'min:1'],
             'edit_reason' => [$isApproved ? 'required' : 'nullable', 'string', 'max:500'],

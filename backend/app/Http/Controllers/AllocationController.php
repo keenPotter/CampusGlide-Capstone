@@ -140,16 +140,21 @@ class AllocationController extends Controller
             $this->allocations->completeFinishedTrips();
         }
 
+        $start = $request->query('start_date') ?: now()->toDateString();
+        $end = $request->query('end_date') ?: $start;
+        $endTimeRules = ['nullable', 'date_format:H:i'];
+        if ($end === $start) {
+            $endTimeRules[] = 'after:start_time';
+        }
+
         $request->validate([
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'start_time' => ['nullable', 'date_format:H:i'],
-            'end_time' => ['nullable', 'date_format:H:i', 'after:start_time'],
+            'end_time' => $endTimeRules,
             'ignore_trip_id' => ['nullable', 'integer'],
         ]);
 
-        $start = $request->query('start_date') ?: now()->toDateString();
-        $end = $request->query('end_date') ?: $start;
         $ignore = $request->filled('ignore_trip_id') ? (int) $request->query('ignore_trip_id') : null;
 
         $startTime = $request->query('start_time');

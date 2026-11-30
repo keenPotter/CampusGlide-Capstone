@@ -13,6 +13,11 @@ class StoreVehicleRequestRequest extends FormRequest
 
     public function rules(): array
     {
+        $returnTimeRules = ['required', 'date_format:H:i'];
+        if ($this->input('trip_end_date') === $this->input('trip_date')) {
+            $returnTimeRules[] = 'after:departure_time';
+        }
+
         return [
             'destination' => ['required', 'string', 'max:255'],
             'purpose' => ['required', 'string', 'max:255'],
@@ -20,7 +25,7 @@ class StoreVehicleRequestRequest extends FormRequest
             'trip_end_date' => ['required', 'date', 'after_or_equal:trip_date'],
             'trip_type' => ['required', 'in:inclusive,exclusive'],
             'departure_time' => ['required', 'date_format:H:i'],
-            'estimated_return_time' => ['required', 'date_format:H:i', 'after:departure_time'],
+            'estimated_return_time' => $returnTimeRules,
             'passengers' => ['required', 'string', 'max:255'],
             // Now required: the number_of_passengers column does not accept empty values.
             'number_of_passengers' => ['required', 'integer', 'min:1'],

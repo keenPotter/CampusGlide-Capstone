@@ -8,6 +8,7 @@ use App\Models\RescheduleRequest;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -27,6 +28,8 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $forbiddenRoutes = [
             ['GET', '/api/users', []],
             ['DELETE', "/api/users/{$administrator->id}", []],
+            ['POST', '/api/register', []],
+            ['POST', '/api/admin-transfer', []],
             ['GET', '/api/audit-logs', []],
         ];
 
@@ -40,6 +43,78 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $this->assertSame('pending', $rescheduleRequest->fresh()->status);
         $this->assertSame($driverCount, Driver::count());
         $this->assertSame($vehicleCount, Vehicle::count());
+    }
+
+    public function test_staff_can_approve_and_allocate_requests_and_manage_maintenance(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $pendingRequest = VehicleRequest::factory()->create([
+            'status' => 'pending',
+            'trip_date' => now()->addDays(2)->toDateString(),
+            'trip_end_date' => now()->addDays(2)->toDateString(),
+        ]);
+        $allocationRequest = VehicleRequest::factory()->create([
+            'status' => 'pending',
+            'trip_date' => now()->addDays(3)->toDateString(),
+            'trip_end_date' => now()->addDays(3)->toDateString(),
+        ]);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'STAFF-002',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $driver = Driver::create([
+            'first_name' => 'Staff',
+            'last_name' => 'Driver',
+            'license_number' => 'STAFF-LICENSE-002',
+            'license_expiry_date' => '2030-12-31',
+            'is_available' => true,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->patchJson("/api/vehicle-requests/{$pendingRequest->id}/status", [
+                'status' => 'approved',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'approved');
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $allocationRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+                'approve_request' => true,
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('vehicle_requests', [
+            'id' => $pendingRequest->id,
+            'approved_by' => $staff->id,
+            'status' => 'approved',
+        ]);
+        $this->assertDatabaseHas('vehicle_requests', [
+            'id' => $allocationRequest->id,
+            'approved_by' => $staff->id,
+            'status' => 'approved',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/maintenance-logs', [
+                'vehicle_id' => $vehicle->id,
+                'type' => 'inspection',
+                'date_performed' => now()->toDateString(),
+            ])
+            ->assertCreated();
+
+        $maintenanceLog = VehicleMaintenance::query()->latest('id')->firstOrFail();
+        $this->actingAs($staff, 'sanctum')
+            ->patchJson("/api/maintenance-logs/{$maintenanceLog->id}", [
+                'description' => 'Updated by emergency staff account',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.description', 'Updated by emergency staff account');
     }
 
     public function test_staff_can_view_and_send_an_approved_trip_ticket_to_an_administrator(): void
