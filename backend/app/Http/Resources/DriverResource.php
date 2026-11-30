@@ -20,6 +20,7 @@ class DriverResource extends JsonResource
             'address' => $this->address,
             'assigned_vehicle_id' => $this->assigned_vehicle_id,
             'is_available' => (bool) $this->is_available,
+            'is_active' => (bool) ($this->is_active ?? true),
         ];
     }
 }

@@ -28,6 +28,9 @@ import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
 import AllocationModal from '@/components/allocations/AllocationModal.vue'
 import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.vue'
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
+import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
+import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
+import { Pencil } from 'lucide-vue-next'
 
 // The allocation page for administrators.
 // New allocations are made when a vehicle request is approved (Vehicle Requests page).
@@ -50,6 +53,11 @@ const {
   load,
   addVehicle,
   addDriver,
+  updateVehicle,
+  updateDriver,
+  removeVehicles,
+  removeDrivers,
+  activeAllocations,
 } = useAllocations()
 
 const PAGE_SIZE = 10
@@ -69,6 +77,21 @@ const printNotice = ref('')
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
+
+// Edit window: { kind, item } while open.
+const editTarget = ref(null)
+// 'vehicle' or 'driver' while the "Remove" window is open.
+const removeKind = ref('')
+
+// Vehicles and drivers on a scheduled or ongoing trip cannot be removed.
+const busyIds = computed(() => {
+  const ids = { vehicle: new Set(), driver: new Set() }
+  activeAllocations.value.forEach((allocation) => {
+    if (allocation.vehicle?.id) ids.vehicle.add(allocation.vehicle.id)
+    if (allocation.driver?.id) ids.driver.add(allocation.driver.id)
+  })
+  return ids
+})
 
 const tones = {
   primary: 'bg-primary-50 text-primary-700',
@@ -260,6 +283,25 @@ function onQuickAdded({ kind, item }) {
   quickAdd.value = ''
 }
 
+function onResourceUpdated({ kind, item }) {
+  if (kind === 'driver') {
+    updateDriver(item)
+    toast.success('Driver updated.')
+  } else {
+    updateVehicle(item)
+    toast.success('Vehicle updated.')
+  }
+  editTarget.value = null
+}
+
+function onResourcesRemoved({ kind, ids }) {
+  const noun = kind === 'driver' ? 'driver' : 'vehicle'
+  if (kind === 'driver') removeDrivers(ids)
+  else removeVehicles(ids)
+  toast.success(`${ids.length} ${noun}${ids.length === 1 ? '' : 's'} removed.`)
+  removeKind.value = ''
+}
+
 </script>
 
 <template>
@@ -312,9 +354,17 @@ function onQuickAdded({ kind, item }) {
     <div class="grid grid-cols-1 gap-page lg:grid-cols-2">
       <BaseCard title="Vehicles" subtitle="Availability today" :padded="false">
         <template #actions>
-          <BaseButton v-if="auth.isAdministratorOrStaff" size="sm" @click="quickAdd = 'vehicle'">
-            + Add vehicle
-          </BaseButton>
+          <div v-if="auth.isAdministratorOrStaff" class="flex flex-wrap gap-2">
+            <BaseButton
+              size="sm"
+              variant="outline"
+              :disabled="!vehicleList.length"
+              @click="removeKind = 'vehicle'"
+            >
+              Remove
+            </BaseButton>
+            <BaseButton size="sm" @click="quickAdd = 'vehicle'">+ Add vehicle</BaseButton>
+          </div>
         </template>
 
         <EmptyState v-if="!loading && !vehicleList.length" title="No vehicles found" />
@@ -326,6 +376,16 @@ function onQuickAdded({ kind, item }) {
               </p>
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
+            <button
+              v-if="auth.isAdministratorOrStaff"
+              type="button"
+              class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
+              :title="`Edit ${item.plate_number}`"
+              :aria-label="`Edit ${item.plate_number}`"
+              @click="editTarget = { kind: 'vehicle', item }"
+            >
+              <Pencil class="h-4 w-4" />
+            </button>
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
@@ -338,9 +398,17 @@ function onQuickAdded({ kind, item }) {
 
       <BaseCard title="Drivers" subtitle="Availability today" :padded="false">
         <template #actions>
-          <BaseButton v-if="auth.isAdministratorOrStaff" size="sm" @click="quickAdd = 'driver'">
-            + Add driver
-          </BaseButton>
+          <div v-if="auth.isAdministratorOrStaff" class="flex flex-wrap gap-2">
+            <BaseButton
+              size="sm"
+              variant="outline"
+              :disabled="!driverList.length"
+              @click="removeKind = 'driver'"
+            >
+              Remove
+            </BaseButton>
+            <BaseButton size="sm" @click="quickAdd = 'driver'">+ Add driver</BaseButton>
+          </div>
         </template>
 
         <EmptyState v-if="!loading && !driverList.length" title="No drivers found" />
@@ -353,6 +421,16 @@ function onQuickAdded({ kind, item }) {
                 }}{{ item.license_expiry_date ? ` · Lic. exp. ${formatDate(item.license_expiry_date)}` : '' }}
               </p>
             </div>
+            <button
+              v-if="auth.isAdministratorOrStaff"
+              type="button"
+              class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
+              :title="`Edit ${item.name}`"
+              :aria-label="`Edit ${item.name}`"
+              @click="editTarget = { kind: 'driver', item }"
+            >
+              <Pencil class="h-4 w-4" />
+            </button>
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
@@ -631,6 +709,23 @@ function onQuickAdded({ kind, item }) {
       :kind="quickAdd"
       @close="quickAdd = ''"
       @created="onQuickAdded"
+    />
+
+    <EditResourceModal
+      v-if="auth.isAdministratorOrStaff"
+      :kind="editTarget?.kind ?? ''"
+      :item="editTarget?.item ?? null"
+      @close="editTarget = null"
+      @updated="onResourceUpdated"
+    />
+
+    <RemoveResourcesModal
+      v-if="auth.isAdministratorOrStaff"
+      :kind="removeKind"
+      :items="removeKind === 'driver' ? driverList : vehicleList"
+      :busy-ids="busyIds[removeKind] ?? new Set()"
+      @close="removeKind = ''"
+      @removed="onResourcesRemoved"
     />
 
     <PrintableTripRequest

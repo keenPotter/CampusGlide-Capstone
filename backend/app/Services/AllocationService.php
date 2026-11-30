@@ -94,6 +94,8 @@ class AllocationService
             'label' => "{$v->plate_number} — {$v->vehicle_model}" . ($v->capacity ? " ({$v->capacity} seats)" : ''),
             'vehicle_model' => $v->vehicle_model,
             'plate_number' => $v->plate_number,
+            'vehicle_type' => $v->vehicle_type,
+            'color' => $v->color,
             'capacity' => $v->capacity,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
@@ -112,8 +114,12 @@ class AllocationService
                 . ($d->contact_number ? " · {$d->contact_number}" : '')
                 . ($expiry ? ' (Lic. exp. ' . $expiry->format('M Y') . ')' : ''),
             'name' => $name,
+            'first_name' => $d->first_name,
+            'last_name' => $d->last_name,
             'contact_number' => $d->contact_number,
+            'license_number' => $d->license_number,
             'license_expiry_date' => $expiry?->toDateString(),
+            'address' => $d->address,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
         ];
@@ -478,6 +484,12 @@ class AllocationService
     {
         // is_available = false only because of another trip is not a problem (assertNoConflicts handles it).
         // It blocks only when the driver was marked unavailable by hand and has no active trip.
+        if ($driver->is_active === false) {
+            throw ValidationException::withMessages([
+                'driver_id' => 'This driver has been removed from the motorpool.',
+            ]);
+        }
+
         $hasActiveTrip = Trip::where('driver_id', $driver->id)->whereIn('trip_status', self::ACTIVE)->exists();
 
         if (! $driver->is_available && ! $hasActiveTrip) {

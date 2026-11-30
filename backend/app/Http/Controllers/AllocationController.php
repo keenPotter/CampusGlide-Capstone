@@ -167,7 +167,8 @@ class AllocationController extends Controller
             ->map(fn (Vehicle $v) => AllocationService::vehicleOption($v, $busy['vehicles'][$v->id] ?? null))
             ->values();
 
-        $drivers = Driver::orderBy('last_name')
+        $drivers = Driver::where('is_active', true)
+            ->orderBy('last_name')
             ->orderBy('first_name')
             ->get()
             ->map(function (Driver $d) use ($busy, $driversOnTrips, $end) {

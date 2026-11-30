@@ -119,6 +119,16 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('audit:CREATE_DRIVER,drivers');
         Route::post('/allocation-vehicles', [AllocationQuickAddController::class, 'storeVehicle'])
             ->middleware('audit:CREATE_VEHICLE,vehicles');
+        Route::put('/allocation-drivers/{driver}', [AllocationQuickAddController::class, 'updateDriver'])
+            ->whereNumber('driver')
+            ->middleware('audit:UPDATE_DRIVER,drivers');
+        Route::put('/allocation-vehicles/{vehicle}', [AllocationQuickAddController::class, 'updateVehicle'])
+            ->whereNumber('vehicle')
+            ->middleware('audit:UPDATE_VEHICLE,vehicles');
+        Route::post('/allocation-drivers/remove', [AllocationQuickAddController::class, 'destroyDrivers'])
+            ->middleware('audit:REMOVE_DRIVERS,drivers');
+        Route::post('/allocation-vehicles/remove', [AllocationQuickAddController::class, 'destroyVehicles'])
+            ->middleware('audit:REMOVE_VEHICLES,vehicles');
 
         // Trip modifications: direct reassignment or administrator review.
         Route::post('/allocations/{allocation}/reschedule', [RescheduleRequestController::class, 'reschedule'])

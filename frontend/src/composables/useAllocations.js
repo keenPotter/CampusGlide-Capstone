@@ -76,6 +76,25 @@ export function useAllocations() {
     drivers.value = [...drivers.value, driver]
   }
 
+  // Edited ones keep their place in the list.
+  function updateVehicle(vehicle) {
+    vehicles.value = vehicles.value.map((item) => (item.id === vehicle.id ? { ...item, ...vehicle } : item))
+  }
+
+  function updateDriver(driver) {
+    drivers.value = drivers.value.map((item) => (item.id === driver.id ? { ...item, ...driver } : item))
+  }
+
+  function removeVehicles(ids) {
+    const gone = new Set(ids)
+    vehicles.value = vehicles.value.filter((item) => !gone.has(item.id))
+  }
+
+  function removeDrivers(ids) {
+    const gone = new Set(ids)
+    drivers.value = drivers.value.filter((item) => !gone.has(item.id))
+  }
+
   /* ================= DERIVED DATA ================= */
 
   const activeAllocations = computed(() =>
@@ -175,5 +194,9 @@ export function useAllocations() {
     load,
     addVehicle,
     addDriver,
+    updateVehicle,
+    updateDriver,
+    removeVehicles,
+    removeDrivers,
   }
 }

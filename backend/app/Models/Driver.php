@@ -16,12 +16,14 @@ class Driver extends Model
         'address',
         'assigned_vehicle_id',
         'is_available',
+        'is_active',
     ];
 
     protected function casts(): array
     {
         return [
             'license_expiry_date' => 'date:Y-m-d',
+            'is_active' => 'boolean',
         ];
     }
 
