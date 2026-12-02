@@ -105,9 +105,11 @@ export function formatMoney(value) {
 }
 
 export const ROLE_LABELS = {
-  administrator: 'Administrator',
-  faculty: 'User',
+  super_admin: 'Super Admin',
+  administrator: 'Admin',
+  faculty: 'Faculty / Requester',
   staff: 'Staff',
+  driver: 'Driver',
 }
 
 export const TRIP_TYPE_LABELS = {

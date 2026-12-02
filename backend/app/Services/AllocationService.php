@@ -6,6 +6,7 @@ use App\Models\Allocation;
 use App\Models\Driver;
 use App\Models\RescheduleRequest;
 use App\Models\Trip;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
@@ -303,6 +304,18 @@ class AllocationService
         bool $allowPending = false,
         ?string $newEndDate = null
     ): void {
+        $driverAccount = User::query()
+            ->where('driver_id', $driver->id)
+            ->where('role', User::ROLE_DRIVER)
+            ->lockForUpdate()
+            ->first();
+
+        if ($driverAccount && ! $driverAccount->is_active) {
+            throw ValidationException::withMessages([
+                'driver_id' => 'This driver account is inactive and cannot be allocated.',
+            ]);
+        }
+
         [$startDate, $endDate] = $this->tripRange($vehicleRequest, $newDate, $newEndDate);
         $ignoreTripId = $currentTrip?->id;
 
@@ -477,7 +490,6 @@ class AllocationService
     }
 
     /**
-     * A driver is a record only (no login), so only availability and license are checked.
      * The license is checked against the LAST TRIP DATE, not today.
      */
     protected function assertDriverReady(Driver $driver, string $lastTripDate): void

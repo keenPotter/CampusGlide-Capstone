@@ -11,10 +11,14 @@ export const useAuthStore = defineStore('auth', {
   getters: {
     isAuthenticated: (state) => Boolean(state.token && state.user),
     role: (state) => state.user?.role ?? null,
+    isSuperAdmin: (state) => state.user?.role === 'super_admin',
     isAdministrator: (state) => state.user?.role === 'administrator',
-    isAdministratorOrStaff: (state) => ['administrator', 'staff'].includes(state.user?.role),
+    isAdmin: (state) => ['super_admin', 'administrator'].includes(state.user?.role),
+    canApproveRequests: (state) => ['super_admin', 'administrator'].includes(state.user?.role),
+    isAdministratorOrStaff: (state) => ['super_admin', 'administrator', 'staff'].includes(state.user?.role),
     isFaculty: (state) => state.user?.role === 'faculty',
     isStaff: (state) => state.user?.role === 'staff',
+    isDriver: (state) => state.user?.role === 'driver',
   },
 
   actions: {

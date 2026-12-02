@@ -2,8 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import api, { errorMessage, validationErrors } from '@/lib/api'
-import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
+import { useAuthStore } from '@/stores/auth'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import RefreshButton from '@/components/ui/RefreshButton.vue'
@@ -15,9 +15,10 @@ import LoadError from '@/components/ui/LoadError.vue'
 import { formatDateTime, fullName, ROLE_LABELS } from '@/lib/format'
 
 const toast = useToast()
-const auth = useAuthStore()
+const authStore = useAuthStore()
 const router = useRouter()
 const users = ref([])
+const drivers = ref([])
 const paginationMeta = ref(null)
 const loading = ref(true)
 const loadError = ref('')
@@ -30,23 +31,47 @@ const editForm = ref(null)
 const editErrors = ref({})
 const editingUser = computed(() => users.value.find((user) => user.id === editing.value) ?? null)
 const confirmDeleteUser = ref(null)
+const transferRole = ref('')
+const transferOptions = ref(null)
+const transferSearch = ref('')
+const transferTargetId = ref('')
+const outgoingAction = ref('staff')
+const transferPassword = ref('')
+const transferErrors = ref({})
+const transferLoading = ref(false)
 const saving = ref(false)
 const showCreate = ref(false)
 const createErrors = ref({})
-const showTransfer = ref(false)
-const transferErrors = ref({})
-const createForm = reactive({ first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', password: '', password_confirmation: '' })
-const transferForm = reactive({ first_name: '', last_name: '', email: '', position: '', phone_number: '', password: '', password_confirmation: '' })
+const createForm = reactive({ first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', driver_id: '', password: '', password_confirmation: '' })
 const createRoleOptions = [
-  { value: 'administrator', label: 'Administrator' },
-  { value: 'faculty', label: 'User' },
   { value: 'staff', label: 'Staff' },
+  { value: 'driver', label: 'Driver' },
+  { value: 'faculty', label: 'Faculty / Requester' },
 ]
 const roleOptions = [
-  { value: 'faculty', label: 'User' },
-  { value: 'staff', label: 'Staff' },
-  { value: 'administrator', label: 'Administrator' },
+  { value: 'administrator', label: 'Admin' },
+  ...createRoleOptions,
 ]
+const editableRoleOptions = createRoleOptions
+const transferRoleLabel = computed(() => transferRole.value === 'administrator' ? 'Admin' : 'Super Admin')
+const hasOutgoingHolder = computed(() => (transferOptions.value?.holder_count ?? 0) > 0)
+const canTransferRole = computed(() => hasOutgoingHolder.value
+  || (transferRole.value === 'administrator' && transferOptions.value?.holder_count === 0))
+const transferCandidates = computed(() => transferOptions.value?.candidates ?? [])
+const transferCandidateOptions = computed(() => transferCandidates.value.map((user) => ({
+  value: String(user.id),
+  label: `${fullName(user)} · ${user.email} (${ROLE_LABELS[user.role] ?? user.role})`,
+})))
+const editRoleOptions = computed(() => editForm.value?.role === 'administrator'
+  ? [{ value: 'administrator', label: 'Admin' }]
+  : editableRoleOptions)
+const outgoingActionOptions = [
+  { value: 'staff', label: 'Downgrade to Staff' },
+  { value: 'inactive', label: 'Set Account to Inactive' },
+]
+const driverOptions = computed(() => drivers.value
+  .filter((driver) => driver.is_active)
+  .map((driver) => ({ value: String(driver.id), label: `${driver.name} · ${driver.license_number}` })))
 const deletionOptions = [{ value: 'pending', label: 'Pending deactivation' }]
 
 async function loadUsers() {
@@ -61,11 +86,74 @@ async function loadUsers() {
         deletion_status: deletionFilter.value || undefined,
       },
     })
+
     users.value = response.data?.data ?? []
     paginationMeta.value = response.data?.meta ?? null
   } catch (error) {
     loadError.value = errorMessage(error, 'Unable to load users.')
   } finally { loading.value = false }
+}
+async function openTransfer(role) {
+  transferRole.value = role
+  transferOptions.value = null
+  transferSearch.value = ''
+  transferTargetId.value = ''
+  outgoingAction.value = 'staff'
+  transferPassword.value = ''
+  transferErrors.value = {}
+  transferLoading.value = true
+  try {
+    const response = await api.get('/users/role-transfer-options', { params: { role } })
+    transferOptions.value = response.data
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to load role-transfer options.'))
+    transferRole.value = ''
+  } finally { transferLoading.value = false }
+}
+function closeTransfer(force = false) {
+  if (saving.value && !force) return
+  transferRole.value = ''
+  transferOptions.value = null
+  transferPassword.value = ''
+  transferErrors.value = {}
+}
+async function searchTransferCandidates() {
+  if (!transferRole.value) return
+  transferLoading.value = true
+  transferTargetId.value = ''
+  try {
+    const response = await api.get('/users/role-transfer-options', {
+      params: { role: transferRole.value, search: transferSearch.value || undefined },
+    })
+    transferOptions.value = response.data
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to search active accounts.'))
+  } finally { transferLoading.value = false }
+}
+async function confirmTransfer() {
+  if (!transferRole.value || !transferTargetId.value) return
+  saving.value = true
+  transferErrors.value = {}
+  try {
+    await api.post('/users/role-transfers', {
+      role: transferRole.value,
+      target_user_id: Number(transferTargetId.value),
+      outgoing_action: hasOutgoingHolder.value ? outgoingAction.value : null,
+      password: transferPassword.value,
+    })
+    const transferredRole = transferRole.value
+    closeTransfer(true)
+    toast.success(`${transferredRole === 'administrator' ? 'Admin' : 'Super Admin'} role transferred successfully.`)
+    if (transferredRole === 'super_admin') {
+      await authStore.logout()
+      await router.replace('/login')
+      return
+    }
+    await loadUsers()
+  } catch (error) {
+    transferErrors.value = validationErrors(error)
+    if (!Object.keys(transferErrors.value).length) toast.error(errorMessage(error, 'Unable to transfer the role.'))
+  } finally { saving.value = false }
 }
 
 function changePage(value) {
@@ -84,8 +172,14 @@ watch([roleFilter, deletionFilter], () => {
   loadUsers()
 })
 
+watch(transferSearch, (_, __, onCleanup) => {
+  if (!transferRole.value) return
+  const timeout = setTimeout(searchTransferCandidates, 250)
+  onCleanup(() => clearTimeout(timeout))
+})
+
 function openCreate() {
-  Object.assign(createForm, { first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', password: '', password_confirmation: '' })
+  Object.assign(createForm, { first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', driver_id: '', password: '', password_confirmation: '' })
   createErrors.value = {}
   showCreate.value = true
 }
@@ -93,7 +187,10 @@ async function createUser() {
   saving.value = true
   createErrors.value = {}
   try {
-    await api.post('/register', { ...createForm })
+    await api.post('/register', {
+      ...createForm,
+      driver_id: createForm.role === 'driver' ? createForm.driver_id : null,
+    })
     showCreate.value = false
     toast.success('User created successfully.')
     await loadUsers()
@@ -102,32 +199,9 @@ async function createUser() {
     if (!Object.keys(createErrors.value).length) toast.error(errorMessage(error, 'Unable to create the user.'))
   } finally { saving.value = false }
 }
-function openTransfer() {
-  Object.assign(transferForm, { first_name: '', last_name: '', email: '', position: '', phone_number: '', password: '', password_confirmation: '' })
-  transferErrors.value = {}
-  showTransfer.value = true
-}
-async function transferAdministrator() {
-  saving.value = true
-  transferErrors.value = {}
-  try {
-    await api.post('/admin-transfer', { ...transferForm })
-    showTransfer.value = false
-    toast.success('Administrator replaced. Sign in with the new administrator account.')
-    auth.setToken(null)
-    auth.user = null
-    auth.ready = true
-    await router.replace({ name: 'login' })
-  } catch (error) {
-    transferErrors.value = validationErrors(error)
-    if (!Object.keys(transferErrors.value).length) {
-      toast.error(errorMessage(error, 'Unable to transfer administrator access.'))
-    }
-  } finally { saving.value = false }
-}
 function startEdit(user) {
   editing.value = user.id
-  editForm.value = { first_name: user.first_name, last_name: user.last_name, email: user.email, position: user.position ?? '', phone_number: user.phone_number ?? '', role: user.role, password: '' }
+  editForm.value = { first_name: user.first_name, last_name: user.last_name, email: user.email, position: user.position ?? '', phone_number: user.phone_number ?? '', role: user.role, driver_id: user.driver_id ? String(user.driver_id) : '', password: '' }
   editErrors.value = {}
 }
 function cancelEdit() { editing.value = null; editForm.value = null; editErrors.value = {} }
@@ -140,6 +214,7 @@ async function saveEdit() {
   try {
     const payload = { ...editForm.value }
     if (!payload.password) delete payload.password
+    if (payload.role !== 'driver') payload.driver_id = null
     const response = await api.put(`/users/${user.id}`, payload)
     const updated = response.data?.data ?? response.data
     users.value = users.value.map((item) => item.id === user.id ? updated : item)
@@ -176,7 +251,19 @@ async function cancelDeletion(user) {
   } catch (error) { toast.error(errorMessage(error, 'Unable to cancel deactivation.')) }
   finally { saving.value = false }
 }
-onMounted(loadUsers)
+async function loadDrivers() {
+  try {
+    const response = await api.get('/drivers')
+    drivers.value = response.data?.data ?? []
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to load driver profiles.'))
+  }
+}
+
+onMounted(() => {
+  loadUsers()
+  loadDrivers()
+})
 </script>
 
 <template>
@@ -188,7 +275,8 @@ onMounted(loadUsers)
       </div>
       <div class="page-actions">
         <RefreshButton :loading="loading" label="Refresh users" @click="loadUsers" />
-        <BaseButton size="sm" variant="outline" @click="openTransfer">Transfer / Replace Admin</BaseButton>
+        <BaseButton size="sm" variant="outline" @click="openTransfer('administrator')">Transfer Admin</BaseButton>
+        <BaseButton size="sm" variant="outline" @click="openTransfer('super_admin')">Transfer Super Admin</BaseButton>
         <BaseButton size="sm" @click="openCreate">+ Create user</BaseButton>
       </div>
     </div>
@@ -232,11 +320,17 @@ onMounted(loadUsers)
             </div>
             <div class="flex shrink-0 flex-wrap items-center gap-2">
               <BaseButton v-if="user.deletion_requested_at" variant="outline" size="sm" :loading="saving" @click="cancelDeletion(user)">Cancel deactivation</BaseButton>
-              <template v-else-if="user.role !== 'administrator'">
+              <template v-else>
                 <BaseButton variant="outline" size="sm" @click="startEdit(user)">Edit</BaseButton>
-                <BaseButton variant="danger" size="sm" @click="confirmDeleteUser = user">Deactivate account</BaseButton>
+                <BaseButton
+                  v-if="user.role !== 'administrator'"
+                  variant="danger"
+                  size="sm"
+                  @click="confirmDeleteUser = user"
+                >
+                  Deactivate account
+                </BaseButton>
               </template>
-              <BaseButton v-else variant="outline" size="sm" @click="startEdit(user)">Edit</BaseButton>
             </div>
           </div>
         </article>
@@ -259,11 +353,24 @@ onMounted(loadUsers)
         <BaseSelect
           v-model="editForm.role"
           label="Role"
-          :options="roleOptions"
-          :error="editErrors.role"
+          :options="editRoleOptions"
           :disabled="editingUser.role === 'administrator'"
+          :error="editErrors.role"
           required
         />
+        <p v-if="editingUser.role === 'administrator'" class="text-xs text-ink-muted sm:col-span-2">
+          Admin role changes must use the Transfer Admin workflow.
+        </p>
+        <div v-if="editForm.role === 'driver'" class="sm:col-span-2">
+          <BaseSelect
+            v-model="editForm.driver_id"
+            label="Driver profile"
+            :options="driverOptions"
+            :error="editErrors.driver_id"
+            placeholder="Select a driver profile"
+            required
+          />
+        </div>
         <BaseInput v-model="editForm.position" label="Position / designation" :error="editErrors.position" />
         <BaseInput v-model="editForm.phone_number" label="Phone number" :error="editErrors.phone_number" />
         <div class="sm:col-span-2">
@@ -282,7 +389,86 @@ onMounted(loadUsers)
       </form>
     </BaseModal>
 
-    <BaseModal :open="showCreate" title="Create user account" subtitle="Add an administrator, employee, or staff account" @close="showCreate = false">
+    <BaseModal
+      :open="Boolean(transferRole)"
+      :title="`Transfer ${transferRoleLabel}`"
+      subtitle="Confirm the new role holder and the outgoing account action."
+      @close="closeTransfer()"
+    >
+      <div v-if="transferLoading && !transferOptions" class="py-8 text-center text-ink-muted">
+        Loading transfer options...
+      </div>
+      <form v-else class="grid gap-4" @submit.prevent="confirmTransfer">
+        <div v-if="hasOutgoingHolder" class="rounded-card border border-line bg-neutral-50 p-3">
+          <p class="font-semibold">Current active {{ transferRoleLabel }} holder{{ transferOptions.holder_count === 1 ? '' : 's' }}</p>
+          <ul class="mt-2 space-y-2">
+            <li v-for="holder in transferOptions.current_holders" :key="holder.id">
+              <p>{{ fullName(holder) }}</p>
+              <p class="break-all text-small text-ink-muted">{{ holder.email }}</p>
+            </li>
+          </ul>
+        </div>
+        <p v-else-if="transferOptions && transferRole === 'administrator' && transferOptions.holder_count === 0" class="rounded-card border border-line bg-neutral-50 p-3 text-small">
+          There is no active Admin holder. This workflow will assign the vacant Admin position.
+        </p>
+        <p v-else-if="transferOptions" class="rounded-card border border-red-200 bg-red-50 p-3 text-small text-red-800">
+          Transfer requires exactly one active {{ transferRoleLabel }} holder. The system currently has {{ transferOptions.holder_count }}.
+        </p>
+
+        <BaseInput
+          v-model="transferSearch"
+          label="Find an active account"
+          type="search"
+          placeholder="Search name or email..."
+        />
+        <BaseSelect
+          v-model="transferTargetId"
+          label="New role holder"
+          :options="transferCandidateOptions"
+          :error="transferErrors.target_user_id"
+          :disabled="transferLoading || !canTransferRole"
+          placeholder="Select an active user"
+          required
+        />
+        <p v-if="!transferLoading && transferOptions && !transferCandidates.length" class="text-xs text-ink-muted">
+          No eligible active accounts found.
+        </p>
+        <BaseSelect
+          v-if="hasOutgoingHolder"
+          v-model="outgoingAction"
+          label="Outgoing holder"
+          :options="outgoingActionOptions"
+          :error="transferErrors.outgoing_action"
+          required
+        />
+        <p v-if="transferOptions?.holder_count > 1" class="text-xs text-ink-muted">
+          The selected outgoing action will apply to every current active holder listed above so the system ends with one active {{ transferRoleLabel }}.
+        </p>
+        <BaseInput
+          v-model="transferPassword"
+          label="Re-enter your Super Admin password"
+          type="password"
+          autocomplete="current-password"
+          :error="transferErrors.password"
+          required
+        />
+        <p class="text-xs text-ink-muted">
+          Any outgoing holder will be signed out on all devices. Account records and audit history are retained.
+        </p>
+        <div class="flex justify-end gap-2">
+          <BaseButton type="button" variant="outline" :disabled="saving" @click="closeTransfer()">Cancel</BaseButton>
+          <BaseButton
+            type="submit"
+            :loading="saving"
+            :disabled="!transferTargetId || !canTransferRole"
+          >
+            Confirm transfer
+          </BaseButton>
+        </div>
+      </form>
+    </BaseModal>
+
+    <BaseModal :open="showCreate" title="Create user account" subtitle="Add a Staff, Driver, or Faculty / Requester account" @close="showCreate = false">
       <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="createUser">
         <BaseInput v-model="createForm.first_name" label="First name" :error="createErrors.first_name" required />
         <BaseInput v-model="createForm.last_name" label="Last name" :error="createErrors.last_name" required />
@@ -290,6 +476,16 @@ onMounted(loadUsers)
         <BaseInput v-model="createForm.position" label="Position / designation" :error="createErrors.position" />
         <BaseInput v-model="createForm.phone_number" label="Phone number" type="tel" :error="createErrors.phone_number" />
         <BaseSelect v-model="createForm.role" label="Role" :options="createRoleOptions" :error="createErrors.role" required />
+        <div v-if="createForm.role === 'driver'" class="sm:col-span-2">
+          <BaseSelect
+            v-model="createForm.driver_id"
+            label="Driver profile"
+            :options="driverOptions"
+            :error="createErrors.driver_id"
+            placeholder="Select a driver profile"
+            required
+          />
+        </div>
         <div class="grid gap-4 sm:col-span-2 sm:grid-cols-2">
           <BaseInput v-model="createForm.password" label="Password" type="password" :error="createErrors.password" required />
           <BaseInput v-model="createForm.password_confirmation" label="Confirm password" type="password" :error="createErrors.password_confirmation" required />
@@ -297,27 +493,6 @@ onMounted(loadUsers)
         <div class="flex justify-end gap-2 sm:col-span-2">
           <BaseButton type="button" variant="outline" @click="showCreate = false">Cancel</BaseButton>
           <BaseButton type="submit" :loading="saving">Create user</BaseButton>
-        </div>
-      </form>
-    </BaseModal>
-
-    <BaseModal :open="showTransfer" title="Transfer / Replace Administrator" subtitle="Create the replacement before deactivating your account" @close="showTransfer = false">
-      <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="transferAdministrator">
-        <p class="rounded-card border border-amber-200 bg-amber-50 p-3 text-small text-amber-900 sm:col-span-2">
-          This creates a new administrator, deactivates your account, and revokes your active tokens in one transaction. Your account record and history are retained. You will be signed out and must sign in with the replacement account.
-        </p>
-        <BaseInput v-model="transferForm.first_name" label="Replacement first name" :error="transferErrors.first_name" required />
-        <BaseInput v-model="transferForm.last_name" label="Replacement last name" :error="transferErrors.last_name" required />
-        <div class="sm:col-span-2"><BaseInput v-model="transferForm.email" label="Replacement email" type="email" :error="transferErrors.email" required /></div>
-        <BaseInput v-model="transferForm.position" label="Position / designation" :error="transferErrors.position" />
-        <BaseInput v-model="transferForm.phone_number" label="Phone number" type="tel" :error="transferErrors.phone_number" />
-        <div class="grid gap-4 sm:col-span-2 sm:grid-cols-2">
-          <BaseInput v-model="transferForm.password" label="Replacement password" type="password" :error="transferErrors.password" required />
-          <BaseInput v-model="transferForm.password_confirmation" label="Confirm password" type="password" :error="transferErrors.password_confirmation" required />
-        </div>
-        <div class="flex justify-end gap-2 sm:col-span-2">
-          <BaseButton type="button" variant="outline" :disabled="saving" @click="showTransfer = false">Cancel</BaseButton>
-          <BaseButton type="submit" variant="danger" :loading="saving">Create replacement and transfer</BaseButton>
         </div>
       </form>
     </BaseModal>

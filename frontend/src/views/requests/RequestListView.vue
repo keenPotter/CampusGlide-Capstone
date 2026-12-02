@@ -304,7 +304,7 @@ function onDisapproved() {
 
       <div class="page-actions">
         <RefreshButton :loading="store.loading" label="Refresh vehicle requests" @click="store.fetch()" />
-        <BaseButton v-if="auth.isAdministratorOrStaff" size="sm" @click="showOnSiteBooking = true">
+        <BaseButton v-if="auth.canApproveRequests" size="sm" @click="showOnSiteBooking = true">
           + Direct Trip Booking
         </BaseButton>
         <BaseButton v-if="auth.isFaculty" size="sm" @click="showNewRequest = true">
@@ -465,7 +465,7 @@ function onDisapproved() {
             Date Change Pending
           </BaseButton>
 
-          <template v-if="auth.isAdministratorOrStaff && request.status === 'pending'">
+          <template v-if="auth.canApproveRequests && request.status === 'pending'">
             <BaseButton size="sm" @click="openApprove(request)">
               <Check :size="16" aria-hidden="true" /> Approve
             </BaseButton>
@@ -556,7 +556,7 @@ function onDisapproved() {
             </td>
             <td class="px-2 py-3 align-top xl:px-card">
               <div class="flex flex-nowrap items-center justify-end gap-1.5">
-                <template v-if="auth.isAdministratorOrStaff && request.status === 'pending'">
+                <template v-if="auth.canApproveRequests && request.status === 'pending'">
                   <BaseButton size="sm" @click="openApprove(request)">
                     <Check :size="16" aria-hidden="true" /> Approve
                   </BaseButton>
@@ -665,7 +665,7 @@ function onDisapproved() {
         >
           Date Change Pending
         </BaseButton>
-        <template v-if="auth.isAdministratorOrStaff && detailRequest?.status === 'pending'">
+        <template v-if="auth.canApproveRequests && detailRequest?.status === 'pending'">
           <BaseButton @click="openApprove(detailRequest)">Approve</BaseButton>
           <BaseButton variant="outline" @click="openDisapprove(detailRequest)">
             Disapprove

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import api, { errorMessage } from '@/lib/api'
 import { formatDate, formatTime, MONTH_OPTIONS, STATUS_LABELS, TRIP_TYPE_DESCRIPTIONS, YEAR_OPTIONS } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
@@ -17,6 +18,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import TripModificationModal from '@/components/allocations/TripModificationModal.vue'
 
 const toast = useToast()
+const auth = useAuthStore()
 const trips = ref([])
 const paginationMeta = ref({ current_page: 1, last_page: 1, total: 0 })
 const loading = ref(true)
@@ -146,7 +148,7 @@ function changePage(value) {
 }
 
 function canModifyTrip(trip) {
-  return !['in_progress', 'completed'].includes(trip.trip_status)
+  return auth.isFaculty && !['in_progress', 'completed'].includes(trip.trip_status)
 }
 
 function openTripModification(trip) {
@@ -164,9 +166,9 @@ async function onTripSaved(message) {
   <div class="flex flex-col gap-page">
     <div class="page-header">
       <div class="page-header-copy">
-        <h1 class="text-page-title">My Trip Schedule</h1>
+        <h1 class="text-page-title">{{ auth.isDriver ? 'My Trips' : 'My Trip Schedule' }}</h1>
         <p class="mt-1 text-small text-ink-muted">
-          View trips from your requests.
+          {{ auth.isDriver ? 'View trips assigned to you.' : 'View trips from your requests.' }}
         </p>
       </div>
       <div class="page-actions">

@@ -3,22 +3,25 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\UserResource;
+use App\Models\Trip;
 use App\Models\User;
+use App\Services\AllocationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
     public function index(Request $request)
     {
         $filters = $request->validate([
-            'role' => ['nullable', Rule::in(['administrator', 'faculty', 'staff'])],
+            'role' => ['nullable', Rule::in(['administrator', 'faculty', 'staff', 'driver'])],
             'deletion_status' => ['nullable', Rule::in(['pending'])],
         ]);
 
-        $query = User::query();
+        $query = User::query()->where('role', '!=', User::ROLE_SUPER_ADMIN);
 
         if (!empty($filters['role'])) {
             $query->where('role', $filters['role']);
@@ -57,78 +60,117 @@ class UserController extends Controller
 
     public function update(Request $request, User $user)
     {
+        if ($user->role === User::ROLE_SUPER_ADMIN) {
+            return response()->json(['message' => 'Super Admin accounts can only be changed through a role transfer.'], 403);
+        }
+
+        $editableRoles = [User::ROLE_FACULTY, User::ROLE_STAFF, User::ROLE_DRIVER];
+        if ($user->role === User::ROLE_ADMINISTRATOR) {
+            $editableRoles = [User::ROLE_ADMINISTRATOR];
+        }
+
         $data = $request->validate([
             'first_name' => ['required', 'string', 'max:100'],
             'last_name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'position' => ['nullable', 'string', 'max:255'],
             'phone_number' => ['nullable', 'string', 'max:20'],
-            'role' => ['required', Rule::in(['administrator', 'faculty', 'staff'])],
+            'role' => ['required', Rule::in($editableRoles)],
+            'driver_id' => [
+                Rule::requiredIf(fn () => $request->input('role') === User::ROLE_DRIVER),
+                'nullable',
+                'integer',
+                Rule::exists('drivers', 'id')->where('is_active', true),
+                Rule::unique('users', 'driver_id')->ignore($user->id),
+            ],
             'password' => ['nullable', 'string', 'min:8'],
         ]);
 
-        // Admin accounts may be edited, but never converted to another role.
-        if ($user->role === User::ROLE_ADMINISTRATOR && $data['role'] !== User::ROLE_ADMINISTRATOR) {
-            return response()->json(['message' => 'Administrator accounts must keep the Administrator role.'], 422);
-        }
+        $data['driver_id'] = $data['role'] === User::ROLE_DRIVER ? $data['driver_id'] : null;
         if (array_key_exists('password', $data) && blank($data['password'])) unset($data['password']);
         if (!empty($data['password'])) $data['password'] = Hash::make($data['password']);
 
-        $isAdministratorPromotion = $user->is_active
-            && $user->role !== User::ROLE_ADMINISTRATOR
-            && $data['role'] === User::ROLE_ADMINISTRATOR;
+        $user = DB::transaction(function () use ($user, $data) {
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            $driverLinkChanging = $user->role === User::ROLE_DRIVER
+                && $user->driver_id
+                && (
+                    $data['role'] !== User::ROLE_DRIVER
+                    || (int) $data['driver_id'] !== (int) $user->driver_id
+                );
 
-        if ($isAdministratorPromotion) {
-            return DB::transaction(function () use ($user, $data) {
-                $activeAdministrators = User::query()
-                    ->activeAdministrators()
-                    ->lockForUpdate()
-                    ->get();
+            if (
+                $driverLinkChanging
+                && Trip::query()
+                    ->where('driver_id', $user->driver_id)
+                    ->whereIn('trip_status', AllocationService::ACTIVE)
+                    ->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'driver_id' => 'Reassign all scheduled or in-progress trips before changing this Driver account or profile.',
+                ]);
+            }
 
-                if ($activeAdministrators->count() >= User::MAX_ACTIVE_ADMINISTRATORS) {
-                    return response()->json([
-                        'message' => 'Maximum limit of 2 administrators reached.',
-                    ], 400);
-                }
+            $user->update($data);
 
-                $user->update($data);
-
-                return new UserResource($user->fresh());
-            });
-        }
-
-        $user->update($data);
+            return $user;
+        });
 
         return new UserResource($user->fresh());
     }
 
     public function requestDeletion(Request $request, User $user)
     {
-        if ($user->role === 'administrator') {
-            return response()->json(['message' => 'Administrator accounts cannot be deleted.'], 422);
-        }
-        if ($user->deletion_requested_at) {
-            return response()->json(['message' => 'This account is already pending deletion.'], 422);
-        }
-        if ((int) $request->user()->id === (int) $user->id) {
-            return response()->json(['message' => 'You cannot schedule your own account for deletion.'], 422);
-        }
+        $user = DB::transaction(function () use ($request, $user) {
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
 
-        DB::transaction(function () use ($user) {
+            if (in_array($user->role, [User::ROLE_SUPER_ADMIN, User::ROLE_ADMINISTRATOR], true)) {
+                abort(403, 'Administrator accounts can only be deactivated through a role transfer.');
+            }
+            if ($user->deletion_requested_at) {
+                throw ValidationException::withMessages([
+                    'account' => 'This account is already pending deletion.',
+                ]);
+            }
+            if ((int) $request->user()->id === (int) $user->id) {
+                throw ValidationException::withMessages([
+                    'account' => 'You cannot schedule your own account for deletion.',
+                ]);
+            }
+
+            if ($user->role === User::ROLE_DRIVER && $user->driver_id && $this->hasActiveDriverTrips($user->driver_id)) {
+                throw ValidationException::withMessages([
+                    'driver_id' => 'This Driver account has scheduled or in-progress trips. Reassign all active trips before deactivating the account.',
+                ]);
+            }
+
             $user->deletion_requested_at = now();
             $user->is_active = false;
             $user->save();
             $user->tokens()->delete();
+
+            return $user;
         });
 
         return response()->json([
             'message' => 'Account deactivated. Personal details are scheduled to be anonymized after 30 days; the account record and historical references will remain. The account can be restored during this period.',
-            'user' => new UserResource($user),
+            'user' => new UserResource($user->fresh()),
         ]);
+    }
+
+    private function hasActiveDriverTrips(int $driverId): bool
+    {
+        return Trip::query()
+            ->where('driver_id', $driverId)
+            ->whereIn('trip_status', AllocationService::ACTIVE)
+            ->exists();
     }
 
     public function cancelDeletion(Request $request, User $user)
     {
+        if (in_array($user->role, [User::ROLE_SUPER_ADMIN, User::ROLE_ADMINISTRATOR], true)) {
+            return response()->json(['message' => 'Administrator accounts can only be reactivated through a role transfer.'], 403);
+        }
         if (!$user->deletion_requested_at) {
             return response()->json(['message' => 'This account is not pending deletion.'], 422);
         }

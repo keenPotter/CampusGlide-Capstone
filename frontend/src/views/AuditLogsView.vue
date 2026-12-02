@@ -26,6 +26,7 @@ const actionOptions = [
   'DEACTIVATE_USER',
   'RESTORE_USER',
   'TRANSFER_ADMINISTRATOR',
+  'TRANSFER_SUPER_ADMIN',
   'CREATE_VEHICLE_REQUEST',
   'EDIT_VEHICLE_REQUEST',
   'UPDATE_VEHICLE_REQUEST_STATUS',
@@ -86,6 +87,24 @@ function changePage(value) {
 function targetDescription(log) {
   const table = log.target_table?.replaceAll('_', ' ')
   return [table, log.target_id ? `#${log.target_id}` : ''].filter(Boolean).join(' ')
+}
+
+function transferDescription(metadata) {
+  if (!metadata?.role_transferred) return ''
+
+  const role = metadata.role_transferred === 'administrator' ? 'Admin' : 'Super Admin'
+  const previousHolders = metadata.previous_holders ?? []
+  const previous = previousHolders.length
+    ? previousHolders.map((holder) => holder.name || `User #${holder.id}`).join(', ')
+    : metadata.previous_holder_name || 'the vacant role'
+  const next = metadata.new_holder_name || `User #${metadata.new_holder_id}`
+  const status = metadata.outgoing_status === 'inactive'
+    ? 'inactive'
+    : metadata.outgoing_status === 'staff'
+      ? 'downgraded to Staff'
+      : 'no previous holder (vacant role)'
+
+  return `${role} transferred from ${previous} to ${next}; outgoing holder(s) ${status}.`
 }
 
 watch([actionFilter, userEmail], (_, __, onCleanup) => {
@@ -154,7 +173,12 @@ onMounted(loadLogs)
                   {{ log.action.replaceAll('_', ' ') }}
                 </span>
               </td>
-              <td class="px-3 py-3 capitalize">{{ targetDescription(log) || '—' }}</td>
+              <td class="px-3 py-3">
+                <p class="capitalize">{{ targetDescription(log) || '—' }}</p>
+                <p v-if="transferDescription(log.metadata)" class="mt-1 text-xs text-ink-muted">
+                  {{ transferDescription(log.metadata) }}
+                </p>
+              </td>
               <td class="whitespace-nowrap px-3 py-3 font-mono text-xs">{{ log.ip_address || '—' }}</td>
             </tr>
           </tbody>

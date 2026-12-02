@@ -16,26 +16,13 @@ class AuthController extends Controller
 {
     /**
      * POST /api/register
-     * Creates a user account. Administrators only (route middleware and RegisterRequest).
+     * Creates a user account. Super Admin only (route middleware and RegisterRequest).
      */
     public function register(RegisterRequest $request)
     {
         $data = $request->validated();
 
         return DB::transaction(function () use ($data) {
-            if ($data['role'] === User::ROLE_ADMINISTRATOR) {
-                $activeAdministrators = User::query()
-                    ->activeAdministrators()
-                    ->lockForUpdate()
-                    ->get();
-
-                if ($activeAdministrators->count() >= User::MAX_ACTIVE_ADMINISTRATORS) {
-                    return response()->json([
-                        'message' => 'Maximum limit of 2 administrators reached.',
-                    ], 400);
-                }
-            }
-
             // The User model hashes the password (see casts), so the plain value is passed here.
             $user = User::create($data);
 
@@ -68,6 +55,12 @@ class AuthController extends Controller
         if (! $user->is_active) {
             throw ValidationException::withMessages([
                 'email' => ['This account has been deactivated.'],
+            ]);
+        }
+
+        if ($user->hasRole(User::ROLE_DRIVER) && ! $user->driver?->is_active) {
+            throw ValidationException::withMessages([
+                'email' => ['The linked driver profile is inactive or unavailable.'],
             ]);
         }
 

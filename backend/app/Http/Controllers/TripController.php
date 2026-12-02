@@ -106,9 +106,7 @@ class TripController extends Controller
 
     /**
      * GET /api/my-trips
-     * Trips of the logged-in faculty member only.
-     * Filtered through the vehicle request's requester_id, so faculty
-     * cannot see the trips of other users.
+     * Trips of the authenticated faculty requester or assigned driver only.
      */
     public function myTrips(Request $request)
     {
@@ -120,11 +118,19 @@ class TripController extends Controller
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:1900,2200'],
             'search' => ['nullable', 'string', 'max:255'],
+            'per_page' => ['sometimes', 'integer', 'between:1,100'],
         ]);
 
+        $user = $request->user();
         $query = Trip::with(self::WITH)
-            ->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $request->user()->id))
             ->whereIn('trip_status', ['scheduled', 'in_progress', 'completed']);
+
+        if ($user->hasRole('driver')) {
+            abort_unless($user->driver?->is_active, 403, 'The linked driver profile is inactive or unavailable.');
+            $query->where('driver_id', $user->driver_id ?? 0);
+        } else {
+            $query->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $user->id));
+        }
 
         if ($request->filled('status')) {
             $query->where('trip_status', $request->query('status'));
@@ -165,7 +171,7 @@ class TripController extends Controller
             $query
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-                ->paginate(10)
+                ->paginate((int) $request->input('per_page', 10))
                 ->appends($request->query())
         );
     }

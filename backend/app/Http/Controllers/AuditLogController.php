@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\AuditLogResource;
 use App\Models\AuditLog;
+use App\Models\User;
 use Illuminate\Http\Request;
 
 class AuditLogController extends Controller
 {
     public function index(Request $request)
     {
+        abort_unless($request->user()?->hasRole(User::ROLE_SUPER_ADMIN), 403);
+
         $filters = $request->validate([
             'action' => ['nullable', 'string', 'max:100'],
             'user_email' => ['nullable', 'string', 'max:255'],

@@ -110,7 +110,7 @@ class VehicleRequestController extends Controller
 
     /**
      * GET /api/vehicle-requests/approved
-     * Approved requests that do not have a trip yet. Administrators only (route middleware).
+     * Approved requests that do not have a trip yet. Motorpool roles only (route middleware).
      */
     public function approved()
     {

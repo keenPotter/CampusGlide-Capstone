@@ -10,9 +10,9 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 const toast = useToast()
 
 const roleOptions = [
-  { value: 'administrator', label: 'Administrator' },
-  { value: 'faculty', label: 'User' },
   { value: 'staff', label: 'Staff' },
+  { value: 'driver', label: 'Driver' },
+  { value: 'faculty', label: 'Faculty / Requester' },
 ]
 
 function emptyForm() {

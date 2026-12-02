@@ -45,7 +45,7 @@ async function load() {
   loadError.value = ''
 
   try {
-    const params = auth.isAdministratorOrStaff ? { status: 'pending' } : {}
+    const params = auth.canApproveRequests ? { status: 'pending' } : {}
     const data = unwrap(await api.get('/trip-modification-requests', { params }))
     requests.value = data
   } catch (error) {
@@ -93,7 +93,7 @@ onMounted(load)
         <h1 class="text-page-title">Date Change Requests</h1>
         <p class="mt-1 text-small text-ink-muted">
           {{
-            auth.isAdministratorOrStaff
+            auth.canApproveRequests
               ? 'Review requests to change trip dates.'
               : "Track your requests and read the administrator's decision notes."
           }}
@@ -112,8 +112,8 @@ onMounted(load)
 
     <EmptyState
       v-else-if="!requests.length"
-      :title="auth.isAdministratorOrStaff ? 'No pending Date Change Requests' : 'No Date Change Requests'"
-      :message="auth.isAdministratorOrStaff
+      :title="auth.canApproveRequests ? 'No pending Date Change Requests' : 'No Date Change Requests'"
+      :message="auth.canApproveRequests
         ? 'Faculty date change requests for approved trips will appear here.'
         : 'Date change requests you submit will appear here with their decision notes.'"
     />
@@ -121,7 +121,7 @@ onMounted(load)
     <template v-else>
       <p class="text-small text-ink-muted">
         {{
-          auth.isAdministratorOrStaff
+          auth.canApproveRequests
             ? `${requests.length} waiting for your decision`
             : `${requests.length} requests`
         }}
@@ -131,7 +131,7 @@ onMounted(load)
           v-for="item in pagedRequests"
           :key="item.id"
           :item="item"
-          :is-admin="auth.isAdministratorOrStaff"
+          :is-admin="auth.canApproveRequests"
           @review="review"
           @view="viewDetails"
         />
@@ -140,7 +140,7 @@ onMounted(load)
     </template>
 
     <DateChangeDecisionModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="auth.canApproveRequests"
       :item="decisionItem"
       @close="closeDecision"
       @saved="onDecided"

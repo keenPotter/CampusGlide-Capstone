@@ -8,7 +8,7 @@ class StoreFuelUsageRecordRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator', 'staff') ?? false;
+        return $this->user()?->hasRole('super_admin', 'administrator', 'staff') ?? false;
     }
 
     public function rules(): array

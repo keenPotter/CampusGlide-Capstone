@@ -22,6 +22,7 @@ import VehicleRequestEditModal from '@/components/requests/VehicleRequestEditMod
 const auth = useAuthStore()
 const requests = useVehicleRequestStore()
 const toast = useToast()
+const hasRequestDashboard = computed(() => auth.canApproveRequests || auth.isFaculty)
 
 const PAGE_SIZE = 5
 
@@ -60,6 +61,12 @@ const requestDetailRows = computed(() => {
 
 // The numbers come from the server totals, so they cover every page of requests.
 async function load(searchQuery = search.value) {
+  if (!hasRequestDashboard.value) {
+    summary.value = { counts: {}, upcoming: [] }
+    loading.value = false
+    return
+  }
+
   loading.value = true
   loadError.value = ''
 
@@ -192,7 +199,7 @@ async function onRequestSubmitted() {
     <LoadError :message="loadError" @retry="load" />
 
     <!-- Stats Grid -->
-    <div class="responsive-grid">
+    <div v-if="hasRequestDashboard" class="responsive-grid">
       <div v-for="stat in stats" :key="stat.label" class="stat-card">
         <span
           class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
@@ -205,7 +212,12 @@ async function onRequestSubmitted() {
     </div>
 
     <!-- Upcoming Trips Card -->
-    <BaseCard title="Upcoming vehicle requests" subtitle="View requests by trip date." :padded="false">
+    <BaseCard
+      v-if="hasRequestDashboard"
+      title="Upcoming vehicle requests"
+      subtitle="View requests by trip date."
+      :padded="false"
+    >
       <template #actions>
         <RouterLink
           :to="{ name: 'requests.index' }"
@@ -248,6 +260,24 @@ async function onRequestSubmitted() {
         </li>
       </ul>
 
+    </BaseCard>
+
+    <BaseCard v-else title="Motorpool dashboard" subtitle="Quick access to your operational workspace.">
+      <div class="flex flex-wrap gap-3">
+        <RouterLink
+          :to="{ name: auth.isDriver ? 'myTrips' : 'allocations' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          {{ auth.isDriver ? 'View my trips' : 'Open allocations' }}
+        </RouterLink>
+        <RouterLink
+          v-if="!auth.isDriver"
+          :to="{ name: 'tripSchedule' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          View trip schedule
+        </RouterLink>
+      </div>
     </BaseCard>
 
     <BaseModal
@@ -299,7 +329,7 @@ async function onRequestSubmitted() {
         >
           Edit
         </BaseButton>
-        <template v-if="auth.isAdministratorOrStaff && detailRequest?.status === 'pending'">
+        <template v-if="auth.canApproveRequests && detailRequest?.status === 'pending'">
           <BaseButton @click="openApprove(detailRequest)">Approve</BaseButton>
           <BaseButton variant="outline" @click="openDisapprove(detailRequest)">Disapprove</BaseButton>
         </template>

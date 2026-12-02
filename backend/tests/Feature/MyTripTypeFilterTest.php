@@ -67,4 +67,109 @@ class MyTripTypeFilterTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('trip_type');
     }
+
+    public function test_my_trips_can_return_paginated_results(): void
+    {
+        $faculty = User::factory()->create(['role' => 'faculty']);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'MY-TRIPS-PAGE-001',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+        ]);
+        $driver = Driver::create([
+            'first_name' => 'Test',
+            'last_name' => 'Driver',
+            'license_number' => 'MY-TRIPS-PAGE-LICENSE',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+
+        $tripIds = [];
+        foreach (range(1, 2) as $index) {
+            $vehicleRequest = VehicleRequest::factory()->create([
+                'requester_id' => $faculty->id,
+                'status' => 'approved',
+                'trip_date' => now()->addDays(10 + $index)->toDateString(),
+            ]);
+            $trip = Trip::create([
+                'vehicle_request_id' => $vehicleRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+                'trip_date' => $vehicleRequest->trip_date,
+                'departure_time' => $vehicleRequest->departure_time,
+                'estimated_return_time' => $vehicleRequest->estimated_return_time,
+                'destination' => $vehicleRequest->destination,
+                'purpose' => $vehicleRequest->purpose,
+                'trip_status' => 'scheduled',
+            ]);
+            $tripIds[] = $trip->id;
+        }
+
+        $this->actingAs($faculty, 'sanctum')
+            ->getJson('/api/my-trips?per_page=1')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('meta.per_page', 1);
+
+        $this->actingAs($faculty, 'sanctum')
+            ->getJson('/api/my-trips?per_page=1&page=2')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $tripIds[0]);
+    }
+
+    public function test_driver_only_sees_trips_assigned_to_the_linked_driver_profile(): void
+    {
+        $driverProfile = Driver::create([
+            'first_name' => 'Assigned',
+            'last_name' => 'Driver',
+            'license_number' => 'MY-TRIPS-DRIVER-001',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+        $otherDriver = Driver::create([
+            'first_name' => 'Other',
+            'last_name' => 'Driver',
+            'license_number' => 'MY-TRIPS-DRIVER-002',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+        $driverUser = User::factory()->create([
+            'role' => User::ROLE_DRIVER,
+            'driver_id' => $driverProfile->id,
+        ]);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'MY-TRIPS-001',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+        ]);
+
+        $tripIds = [];
+        foreach ([$driverProfile, $otherDriver] as $driver) {
+            $vehicleRequest = VehicleRequest::factory()->create([
+                'status' => 'approved',
+                'trip_date' => now()->addDays(10)->toDateString(),
+            ]);
+            $trip = Trip::create([
+                'vehicle_request_id' => $vehicleRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+                'trip_date' => $vehicleRequest->trip_date,
+                'departure_time' => $vehicleRequest->departure_time,
+                'estimated_return_time' => $vehicleRequest->estimated_return_time,
+                'destination' => $vehicleRequest->destination,
+                'purpose' => $vehicleRequest->purpose,
+                'trip_status' => 'scheduled',
+            ]);
+            $tripIds[$driver->id] = $trip->id;
+        }
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->getJson('/api/my-trips')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $tripIds[$driverProfile->id]);
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->getJson('/api/trips')
+            ->assertForbidden();
+    }
 }

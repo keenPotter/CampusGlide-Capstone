@@ -13,14 +13,14 @@ class AuditLogTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_successful_account_creation_is_logged_and_admins_can_filter_logs(): void
+    public function test_successful_account_creation_is_logged_and_super_admins_can_filter_logs(): void
     {
-        $administrator = User::factory()->create([
+        $superAdmin = User::factory()->create([
             'email' => 'audit.admin@example.test',
-            'role' => User::ROLE_ADMINISTRATOR,
+            'role' => User::ROLE_SUPER_ADMIN,
         ]);
 
-        $response = $this->actingAs($administrator, 'sanctum')
+        $response = $this->actingAs($superAdmin, 'sanctum')
             ->withServerVariables(['REMOTE_ADDR' => '203.0.113.15'])
             ->postJson('/api/register', [
                 'first_name' => 'Audit',
@@ -35,14 +35,14 @@ class AuditLogTest extends TestCase
         $targetId = $response->json('data.id');
 
         $this->assertDatabaseHas('audit_logs', [
-            'user_id' => $administrator->id,
+            'user_id' => $superAdmin->id,
             'action' => 'CREATE_USER',
             'target_table' => 'users',
             'target_id' => (string) $targetId,
             'ip_address' => '203.0.113.15',
         ]);
 
-        $this->actingAs($administrator, 'sanctum')
+        $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/register', [
                 'first_name' => 'Audit',
                 'last_name' => 'Subject',
@@ -55,7 +55,7 @@ class AuditLogTest extends TestCase
 
         $this->assertDatabaseCount('audit_logs', 1);
 
-        $this->actingAs($administrator, 'sanctum')
+        $this->actingAs($superAdmin, 'sanctum')
             ->getJson('/api/audit-logs?action=CREATE_USER&user_email=audit.admin%40example.test&per_page=5')
             ->assertOk()
             ->assertJsonPath('data.0.action', 'CREATE_USER')
@@ -103,16 +103,22 @@ class AuditLogTest extends TestCase
         ]);
     }
 
-    public function test_only_administrators_can_view_logs_and_mutation_routes_do_not_exist(): void
+    public function test_only_super_admins_can_view_logs_and_mutation_routes_do_not_exist(): void
     {
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $administrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
         $staff = User::factory()->create(['role' => User::ROLE_STAFF]);
         $faculty = User::factory()->create(['role' => User::ROLE_FACULTY]);
 
+        $this->actingAs($administrator, 'sanctum')->getJson('/api/audit-logs')->assertForbidden();
         $this->actingAs($staff, 'sanctum')->getJson('/api/audit-logs')->assertForbidden();
         $this->actingAs($faculty, 'sanctum')->getJson('/api/audit-logs')->assertForbidden();
 
-        $this->actingAs($administrator, 'sanctum')
+        $this->actingAs($superAdmin, 'sanctum')
+            ->getJson('/api/audit-logs')
+            ->assertOk();
+
+        $this->actingAs($superAdmin, 'sanctum')
             ->putJson('/api/audit-logs/1', ['action' => 'ALTERED'])
             ->assertNotFound();
 
