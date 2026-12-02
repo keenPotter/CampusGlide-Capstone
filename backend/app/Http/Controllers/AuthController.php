@@ -71,14 +71,6 @@ class AuthController extends Controller
             ]);
         }
 
-        // The selected role is only a sign-in preference; it must match the role
-        // already assigned to this account in the database.
-        if ($user->role !== $request->role) {
-            throw ValidationException::withMessages([
-                'role' => ['The selected account type does not match this account.'],
-            ]);
-        }
-
         // Identify this browser tab/session so a repeat login replaces only
         // the token from this same session, not tokens on other devices.
         $clientSession = (string) $request->header('X-Client-Session', '');

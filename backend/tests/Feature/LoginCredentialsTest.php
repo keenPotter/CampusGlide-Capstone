@@ -15,7 +15,6 @@ class LoginCredentialsTest extends TestCase
         $this->postJson('/api/login', [
             'email' => 'unknown@nvsu.edu.ph',
             'password' => 'some-password',
-            'role' => 'faculty',
         ])
             ->assertUnprocessable()
             ->assertJsonPath('errors', [
@@ -34,7 +33,6 @@ class LoginCredentialsTest extends TestCase
         $this->postJson('/api/login', [
             'email' => 'user@nvsu.edu.ph',
             'password' => 'wrong-password',
-            'role' => 'faculty',
         ])
             ->assertUnprocessable()
             ->assertJsonPath('errors', [
