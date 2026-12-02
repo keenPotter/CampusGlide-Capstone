@@ -4,7 +4,7 @@ import { useAllocations } from '@/composables/useAllocations'
 import { useToast } from '@/composables/useToast'
 import { useNotificationStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
-import { formatDate, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
+import { formatDate, requestDisplayStatus, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import {
   allocationStatusLabel,
   canPrint,
@@ -571,7 +571,10 @@ function onResourcesRemoved({ kind, ids }) {
                 :status="row.allocation.status ?? 'scheduled'"
                 :label="allocationStatusLabel(row.allocation.status ?? 'scheduled')"
               />
-              <StatusBadge v-else-if="row.request" :status="row.request.status" />
+              <StatusBadge
+                v-else-if="row.request"
+                :status="requestDisplayStatus(row.request)"
+              />
             </div>
           </div>
 

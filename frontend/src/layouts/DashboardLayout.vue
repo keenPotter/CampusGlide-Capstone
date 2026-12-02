@@ -5,6 +5,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import { fullName, initials, ROLE_LABELS } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
 
 const auth = useAuthStore()
 const notifications = useNotificationStore()
@@ -12,6 +14,8 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const sidebarOpen = ref(false)
+const logoutConfirmationOpen = ref(false)
+const loggingOut = ref(false)
 
 // `also` lists other pages that belong to the same menu item,
 // so the item stays highlighted on them (for example, the request detail page).
@@ -123,11 +127,27 @@ function refreshBadges() {
 onMounted(refreshBadges)
 watch(() => route.fullPath, refreshBadges)
 
-async function handleLogout() {
-  await auth.logout()
-  notifications.reset()
-  toast.success('Signed out successfully.')
-  router.push({ name: 'login' })
+function handleLogout() {
+  logoutConfirmationOpen.value = true
+}
+
+function closeLogoutConfirmation() {
+  if (!loggingOut.value) logoutConfirmationOpen.value = false
+}
+
+async function confirmLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+
+  try {
+    await auth.logout()
+    notifications.reset()
+    logoutConfirmationOpen.value = false
+    toast.success('Signed out successfully.')
+    await router.push({ name: 'login' })
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 function closeSidebar() {
@@ -269,5 +289,22 @@ function closeSidebar() {
         <slot />
       </main>
     </div>
+
+    <BaseModal
+      :open="logoutConfirmationOpen"
+      title="Sign out?"
+      subtitle="Are you sure you want to sign out?"
+      @close="closeLogoutConfirmation"
+    >
+      <template #footer>
+        <BaseButton variant="outline" :disabled="loggingOut" @click="closeLogoutConfirmation">
+          Cancel
+        </BaseButton>
+        <BaseButton variant="danger" :loading="loggingOut" @click="confirmLogout">
+          Sign out
+        </BaseButton>
+      </template>
+
+    </BaseModal>
   </div>
 </template>

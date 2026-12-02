@@ -32,6 +32,12 @@ export function parseDate(value) {
   return new Date(year, month - 1, day)
 }
 
+export function requestDisplayStatus(request) {
+  return request?.status === 'approved' && request?.trip_status === 'completed'
+    ? 'completed'
+    : request?.status
+}
+
 export function formatDate(value) {
   if (!value) return '—'
   const date = new Date(value.length <= 10 ? `${value}T00:00:00` : value)

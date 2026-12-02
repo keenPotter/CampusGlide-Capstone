@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, Eye, Pencil, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -11,6 +11,7 @@ import {
   formatTime,
   fullName,
   MONTH_OPTIONS,
+  requestDisplayStatus,
   STATUS_LABELS,
   TRIP_TYPE_DESCRIPTIONS,
   YEAR_OPTIONS,
@@ -46,6 +47,7 @@ const showOnSiteBooking = ref(false)
 const editingRequest = ref(null)
 const tripTypeCounts = ref({ all: 0, inclusive: 0, exclusive: 0 })
 const tripTypeCountsSequence = ref(0)
+let statusRefreshTimer
 
 watch(
   () => route.query.create,
@@ -83,11 +85,6 @@ function canEditRequest(request) {
     && ['pending', 'approved'].includes(request?.status)
     && (request?.status !== 'approved' || request?.trip_status === 'scheduled')
     && !request?.modification_pending
-}
-function requestDisplayStatus(request) {
-  return request?.status === 'approved' && request?.trip_status === 'completed'
-    ? 'completed'
-    : request?.status
 }
 const canEditSelectedRequest = computed(() => canEditRequest(detailRequest.value))
 const requestDetailRows = computed(() => {
@@ -129,7 +126,29 @@ function requesterName(request) {
 onMounted(() => {
   store.fetch({ status: '', trip_type: '', month: '', year: '', search: '', page: 1 })
   loadTripTypeCounts()
+  statusRefreshTimer = window.setInterval(refreshStatuses, 60_000)
 })
+
+onBeforeUnmount(() => {
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+async function refreshStatuses() {
+  if (document.visibilityState === 'hidden' || store.loading) return
+
+  try {
+    await store.fetch()
+    await loadTripTypeCounts()
+
+    const requestId = detailRequest.value?.id
+    if (requestId) {
+      const response = await api.get(`/vehicle-requests/${requestId}`)
+      if (detailRequest.value?.id === requestId) detailRequest.value = unwrap(response)
+    }
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to refresh vehicle request statuses.'))
+  }
+}
 
 watch(search, (_, __, onCleanup) => {
   const timeout = setTimeout(() => {

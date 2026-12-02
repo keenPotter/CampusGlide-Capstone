@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import api, { errorMessage } from '@/lib/api'
 import { formatDate, formatTime, MONTH_OPTIONS, STATUS_LABELS, TRIP_TYPE_DESCRIPTIONS, YEAR_OPTIONS } from '@/lib/format'
@@ -32,6 +32,7 @@ const page = ref(1)
 const tripTypeCounts = ref({ all: 0, inclusive: 0, exclusive: 0 })
 const tripTypeCountsSequence = ref(0)
 const selectedTrip = ref(null)
+let statusRefreshTimer
 
 const statusOptions = ['scheduled', 'in_progress', 'completed'].map((value) => ({
   value,
@@ -140,6 +141,15 @@ async function fetchTripTypeCounts() {
 onMounted(() => {
   fetchTrips()
   fetchTripTypeCounts()
+  statusRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden' || loading.value) return
+    fetchTrips()
+    fetchTripTypeCounts()
+  }, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
 })
 
 function changePage(value) {
@@ -242,9 +252,7 @@ async function onTripSaved(message) {
               >
                 {{ trip.vehicle_request?.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
               </span>
-              <StatusBadge
-                :status="trip.vehicle_request?.status === 'approved' ? 'approved' : (trip.trip_status || 'scheduled')"
-              />
+              <StatusBadge :status="trip.trip_status || 'scheduled'" />
               <span
                 v-if="trip.modification_pending"
                 class="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-small font-medium text-amber-800 ring-1 ring-inset ring-amber-300"

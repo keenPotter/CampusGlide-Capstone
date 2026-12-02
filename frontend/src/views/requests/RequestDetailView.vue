@@ -1,10 +1,16 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
-import { errorMessage } from '@/lib/api'
-import { formatDate, formatDateTime, formatTime, fullName } from '@/lib/format'
+import api, { errorMessage, unwrap } from '@/lib/api'
+import {
+  formatDate,
+  formatDateTime,
+  formatTime,
+  fullName,
+  requestDisplayStatus,
+} from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -24,10 +30,12 @@ const loading = ref(true)
 const approveOpen = ref(false)
 const disapproveOpen = ref(false)
 const editingRequest = ref(null)
+let statusRefreshTimer
 
 const canEdit = computed(
   () => auth.isFaculty
     && ['pending', 'approved'].includes(request.value?.status)
+    && (request.value?.status !== 'approved' || request.value?.trip_status === 'scheduled')
     && !request.value?.modification_pending,
 )
 
@@ -52,7 +60,25 @@ const rows = computed(() => {
   ]
 })
 
-onMounted(load)
+onMounted(() => {
+  load()
+  statusRefreshTimer = window.setInterval(refreshStatus, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+async function refreshStatus() {
+  if (document.visibilityState === 'hidden' || loading.value || !request.value?.id) return
+
+  try {
+    const response = await api.get(`/vehicle-requests/${request.value.id}`)
+    if (request.value?.id === Number(route.params.id)) request.value = unwrap(response)
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to refresh this request status.'))
+  }
+}
 
 async function load() {
   loading.value = true
@@ -112,7 +138,7 @@ function onRequestUpdated() {
         >
           {{ request.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
         </span>
-        <StatusBadge :status="request.status" class="shrink-0" />
+        <StatusBadge :status="requestDisplayStatus(request)" class="shrink-0" />
         <span
           v-if="request.modification_pending"
           class="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-small font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
