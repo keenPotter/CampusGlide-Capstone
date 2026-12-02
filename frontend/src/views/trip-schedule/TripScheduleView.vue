@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -35,6 +35,10 @@ const typeOptions = computed(() => [
   },
 ])
 
+const props = defineProps({
+  driverMode: { type: Boolean, default: false },
+})
+
 const viewOptions = [
   { value: 'month', label: 'Month' },
   { value: 'week', label: 'Week' },
@@ -42,6 +46,7 @@ const viewOptions = [
 ]
 const highlightedDates = ref([])
 let highlightTimer
+let statusRefreshTimer
 const MONTH_PAGE_SIZE = 10
 const monthPage = ref(1)
 
@@ -98,7 +103,7 @@ const {
   selectModalTrip,
   closeTripModal,
   isNewTrip,
-} = useTripSchedule()
+} = useTripSchedule({ tripsEndpoint: props.driverMode ? '/my-trips' : '/trips' })
 
 const monthPaginationMeta = computed(() => ({
   current_page: monthPage.value,
@@ -150,6 +155,15 @@ function showFirstUnviewedTrip() {
 
 onBeforeUnmount(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+onMounted(() => {
+  statusRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden' || loading.value) return
+    fetchTrips()
+    if (currentView.value === 'list') fetchTripList()
+  }, 60_000)
 })
 </script>
 
@@ -157,11 +171,17 @@ onBeforeUnmount(() => {
   <div class="flex flex-col gap-page">
     <div class="page-header">
       <div class="page-header-copy">
-        <h1 class="text-page-title">Trip Schedule</h1>
-        <p class="mt-1 text-small text-ink-muted">View trips and allocations.</p>
+        <h1 class="text-page-title">{{ driverMode ? 'My Trip Calendar' : 'Trip Schedule' }}</h1>
+        <p class="mt-1 text-small text-ink-muted">
+          {{ driverMode ? 'Calendar of trips assigned to you.' : 'View trips and allocations.' }}
+        </p>
       </div>
       <div class="page-actions">
-        <RefreshButton :loading="loading" label="Refresh trip schedule" @click="fetchTrips" />
+        <RefreshButton
+          :loading="loading"
+          :label="driverMode ? 'Refresh my trip calendar' : 'Refresh trip schedule'"
+          @click="fetchTrips"
+        />
       </div>
     </div>
 

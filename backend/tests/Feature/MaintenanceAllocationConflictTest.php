@@ -91,6 +91,40 @@ class MaintenanceAllocationConflictTest extends TestCase
         ]);
     }
 
+    public function test_vehicle_and_driver_can_be_reused_for_an_overlapping_trip_and_show_the_scheduled_destination(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(5)->toDateString();
+        $vehicle = $this->createVehicle('in_use');
+        $driver = $this->createDriver();
+        $this->createTrip($vehicle, $driver, $date, '08:00:00', '17:00:00', 'Main Campus');
+        $nextRequest = $this->createApprovedRequest($date, '08:00:00', '17:00:00');
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/allocation-options?' . http_build_query([
+                'start_date' => $date,
+                'end_date' => $date,
+                'start_time' => '08:00',
+                'end_time' => '17:00',
+                'skip_completion' => 1,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('vehicles.0.available', true)
+            ->assertJsonPath('vehicles.0.scheduled_trips.0.destination', 'Main Campus')
+            ->assertJsonPath('drivers.0.available', true)
+            ->assertJsonPath('drivers.0.scheduled_trips.0.destination', 'Main Campus');
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $nextRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseCount('trips', 2);
+    }
+
     private function createVehicle(string $status = 'available'): Vehicle
     {
         return Vehicle::create([
@@ -113,29 +147,40 @@ class MaintenanceAllocationConflictTest extends TestCase
         ]);
     }
 
-    private function createApprovedRequest(string $date): VehicleRequest
+    private function createApprovedRequest(
+        string $date,
+        string $departureTime = '08:00:00',
+        string $returnTime = '17:00:00'
+    ): VehicleRequest
     {
         return VehicleRequest::factory()->create([
             'status' => 'approved',
             'trip_date' => $date,
             'trip_end_date' => $date,
-            'departure_time' => '08:00:00',
-            'estimated_return_time' => '17:00:00',
+            'departure_time' => $departureTime,
+            'estimated_return_time' => $returnTime,
         ]);
     }
 
-    private function createTrip(Vehicle $vehicle, Driver $driver, string $date): Trip
+    private function createTrip(
+        Vehicle $vehicle,
+        Driver $driver,
+        string $date,
+        string $departureTime = '08:00:00',
+        string $returnTime = '17:00:00',
+        string $destination = 'Test destination'
+    ): Trip
     {
-        $request = $this->createApprovedRequest($date);
+        $request = $this->createApprovedRequest($date, $departureTime, $returnTime);
 
         return Trip::create([
             'vehicle_request_id' => $request->id,
             'vehicle_id' => $vehicle->id,
             'driver_id' => $driver->id,
             'trip_date' => $date,
-            'departure_time' => '08:00:00',
-            'estimated_return_time' => '17:00:00',
-            'destination' => 'Test destination',
+            'departure_time' => $departureTime,
+            'estimated_return_time' => $returnTime,
+            'destination' => $destination,
             'purpose' => 'Test trip',
             'trip_status' => 'scheduled',
         ]);

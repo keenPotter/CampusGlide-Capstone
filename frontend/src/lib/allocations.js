@@ -1,4 +1,4 @@
-import { formatDate, formatTime, parseDate, toDateString } from '@/lib/format'
+import { formatDate, formatDateRange, formatTime, parseDate, toDateString } from '@/lib/format'
 
 /** Trip statuses that still block a vehicle or driver. */
 export const ACTIVE_STATUSES = ['scheduled', 'in_progress']
@@ -85,11 +85,25 @@ export function availabilityOptions(items) {
   return items.map((item) => ({
     value: item.id,
     label:
-      item.available === false
-        ? `${item.label} — Unavailable (${item.unavailable_reason})`
-        : item.label,
+      `${item.label}${item.available === false ? ` — Unavailable (${item.unavailable_reason})` : ''}${scheduledTripsLabel(item)}`,
     disabled: item.available === false,
   }))
+}
+
+function scheduledTripsLabel(item) {
+  const trips = item.scheduled_trips ?? []
+  if (!trips.length) return ''
+
+  const trip = trips[0]
+  const date = formatDateRange(trip.start_date, trip.end_date)
+  const status = trip.status === 'in_progress' ? 'In progress' : 'Scheduled'
+  const destination = String(trip.destination || 'Trip')
+  const shortDestination = destination.length > 36
+    ? `${destination.slice(0, 35).trimEnd()}…`
+    : destination
+  const moreTrips = trips.length > 1 ? ` (+${trips.length - 1} more)` : ''
+
+  return ` — ${status} ${date}: ${shortDestination}${moreTrips}`
 }
 
 export function vehicleAvailabilityOptions(items) {
@@ -104,8 +118,8 @@ export function vehicleAvailabilityOptions(items) {
     return {
       value: item.id,
       label: item.available === false
-        ? `${label} — Unavailable (${item.unavailable_reason})`
-        : label,
+        ? `${label} — Unavailable (${item.unavailable_reason})${scheduledTripsLabel(item)}`
+        : `${label}${scheduledTripsLabel(item)}`,
       disabled: item.available === false,
     }
   })

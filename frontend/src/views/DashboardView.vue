@@ -4,7 +4,14 @@ import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
 import api, { errorMessage, unwrap } from '@/lib/api'
-import { formatDate, formatDateTime, formatTime, fullName, ROLE_LABELS } from '@/lib/format'
+import {
+  formatDate,
+  formatDateTime,
+  formatTime,
+  fullName,
+  requestDisplayStatus,
+  ROLE_LABELS,
+} from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -250,7 +257,7 @@ async function onRequestSubmitted() {
           >
             <div class="flex w-full flex-wrap items-start justify-between gap-2">
               <span class="min-w-0 flex-1 break-words text-body font-medium text-ink">{{ request.destination }}</span>
-              <StatusBadge :status="request.status" class="shrink-0" />
+              <StatusBadge :status="requestDisplayStatus(request)" class="shrink-0" />
             </div>
             <span class="text-small text-ink-muted">
               {{ formatDate(request.trip_date) }} · {{ formatTime(request.departure_time) }}
@@ -292,7 +299,7 @@ async function onRequestSubmitted() {
 
       <template v-else-if="detailRequest">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <StatusBadge :status="detailRequest.status" />
+          <StatusBadge :status="requestDisplayStatus(detailRequest)" />
         </div>
         <div
           v-if="detailRequest.disapproval_reason"

@@ -12,17 +12,15 @@ use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Three rules from the capstone (Chapter III):
- * 1. Driver availability  2. Vehicle readiness  3. Assignment conflicts
+ * Vehicle maintenance blocks assignments for the full maintenance date.
+ * Existing trips are informational and do not prevent reusing a vehicle or driver.
  *
- * Availability is checked using the full trip interval (start date/time through end date/time).
- * A multi-day trip blocks the entire interval, while two trips on the same day may be
- * assigned to the same vehicle or driver when their time ranges do not overlap.
+ * A multi-day trip is shown across its full date range. Multiple trips may use the
+ * same vehicle or driver, even when their times overlap.
  *
  * When an ACTIVE trip is reassigned, the vehicle or driver that is not being
  * replaced is not checked for "readiness" again. They are already marked
@@ -30,7 +28,7 @@ use Illuminate\Validation\ValidationException;
  */
 class AllocationService
 {
-    /** Trip statuses that block double-booking. */
+    /** Trip statuses included in schedule notices and active-resource tracking. */
     public const ACTIVE = ['scheduled', 'in_progress'];
 
     public function allocateRequest(
@@ -86,9 +84,13 @@ class AllocationService
 
     /**
      * Shape of a vehicle in the dropdown (and in the quick-add response).
-     * $unavailableReason is set when the vehicle cannot be assigned on the chosen dates.
+     * $scheduledTrips describes active trips on the selected dates.
      */
-    public static function vehicleOption(Vehicle $v, ?string $unavailableReason = null): array
+    public static function vehicleOption(
+        Vehicle $v,
+        ?string $unavailableReason = null,
+        array $scheduledTrips = []
+    ): array
     {
         return [
             'id' => $v->id,
@@ -100,11 +102,16 @@ class AllocationService
             'capacity' => $v->capacity,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
+            'scheduled_trips' => $scheduledTrips,
         ];
     }
 
     /** Shape of a driver in the dropdown: name and contact number. */
-    public static function driverOption(Driver $d, ?string $unavailableReason = null): array
+    public static function driverOption(
+        Driver $d,
+        ?string $unavailableReason = null,
+        array $scheduledTrips = []
+    ): array
     {
         $name = $d->full_name ?: "Driver #{$d->id}";
         $expiry = $d->license_expiry_date;
@@ -123,6 +130,7 @@ class AllocationService
             'address' => $d->address,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
+            'scheduled_trips' => $scheduledTrips,
         ];
     }
 
@@ -164,7 +172,7 @@ class AllocationService
             Trip::whereIn('id', $finished->pluck('id'))->update(['trip_status' => 'completed']);
 
             foreach ($finished as $trip) {
-                $this->freeVehicleAndDriver((int) $trip->vehicle_id, (int) $trip->driver_id);
+                $this->releaseVehicleAndDriverIfUnused((int) $trip->vehicle_id, (int) $trip->driver_id);
             }
         });
 
@@ -175,7 +183,7 @@ class AllocationService
      * Frees a vehicle and a driver, unless another active trip still uses them.
      * Only an "in use" vehicle is reset, so a vehicle under maintenance keeps its status.
      */
-    protected function freeVehicleAndDriver(int $vehicleId, int $driverId): void
+    public function releaseVehicleAndDriverIfUnused(int $vehicleId, int $driverId): void
     {
         $stillUsed = fn (string $column, int $id) => Trip::where($column, $id)
             ->whereIn('trip_status', self::ACTIVE)
@@ -219,7 +227,7 @@ class AllocationService
 
     /**
      * Move the date of a SCHEDULED trip (and of its vehicle request).
-     * First checks that the current vehicle and driver are free on the new dates.
+     * The vehicle must not have maintenance on the new dates.
      *
      * @return string the old date (YYYY-MM-DD)
      */
@@ -243,22 +251,14 @@ class AllocationService
 
         $this->assertLicenseValidOn($driver, $endDate);
 
-        $this->assertNoConflicts(
-            (int) $trip->vehicle_id,
-            (int) $trip->driver_id,
-            $startDate,
-            $endDate,
-            $trip->id,
-            substr((string) $trip->departure_time, 0, 5),
-            substr((string) $trip->estimated_return_time, 0, 5)
-        );
+        $this->assertNoMaintenance((int) $trip->vehicle_id, $startDate, $endDate);
 
         return $this->shiftTripDate($trip, $newDate);
     }
 
     /**
      * Writes the new date on the trip and on its vehicle request. No checks here.
-     * The caller must run the conflict checks first.
+     * The caller must check maintenance and license validity first.
      *
      * The end date moves by the same number of days unless an explicit end date is supplied.
      *
@@ -322,17 +322,7 @@ class AllocationService
         $this->assertRequestIsApproved($vehicleRequest, $allowPending);
         $this->assertNotAlreadyAllocated($vehicleRequest, $ignoreTripId);
 
-        // Conflicts first (so the conflict modal shows up first), then readiness.
-        // The vehicle and the driver are checked together, so every conflict is reported at once.
-        $this->assertNoConflicts(
-            (int) $vehicle->id,
-            (int) $driver->id,
-            $startDate,
-            $endDate,
-            $ignoreTripId,
-            substr((string) $vehicleRequest->departure_time, 0, 5),
-            substr((string) $vehicleRequest->estimated_return_time, 0, 5)
-        );
+        $this->assertNoMaintenance((int) $vehicle->id, $startDate, $endDate);
 
         if (! $currentTrip || (int) $vehicle->id !== (int) $currentTrip->vehicle_id) {
             $this->assertVehicleReady($vehicle);
@@ -364,54 +354,51 @@ class AllocationService
     }
 
     /**
-     * Vehicles and drivers that are NOT available on the given dates, with the reason.
-     * A trip in progress is reported as "On a trip (in progress)". A scheduled trip is reported as
-     * "Has a scheduled trip on this date".
+     * Returns maintenance-based vehicle unavailability and active trip notices for both resources.
      *
-     * @return array{vehicles: array<int,string>, drivers: array<int,string>}  id => reason
+     * @return array{
+     *     unavailable: array{vehicles: array<int,string>, drivers: array<int,string>},
+     *     scheduled_trips: array{
+     *         vehicles: array<int,list<array{start_date:string,end_date:string,destination:string,status:string}>>,
+     *         drivers: array<int,list<array{start_date:string,end_date:string,destination:string,status:string}>>
+     *     }
+     * }
      */
-    public function unavailable(
+    public function availability(
         string $startDate,
         string $endDate,
-        ?int $ignoreTripId = null,
-        ?string $startTime = null,
-        ?string $endTime = null
+        ?int $ignoreTripId = null
     ): array
     {
         $vehicles = [];
-        $drivers = [];
+        $scheduledTrips = ['vehicles' => [], 'drivers' => []];
 
-        $mark = function (array &$list, int $id, Trip $trip) {
-            $inProgress = $trip->trip_status === 'in_progress';
-
-            // An in-progress trip is the stronger reason, so it replaces a "scheduled" one.
-            if (! isset($list[$id]) || $inProgress) {
-                $list[$id] = $inProgress ? 'On a trip (in progress)' : 'Has a scheduled trip on this date';
-            }
-        };
-
-        $busyTrips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
+        foreach ($this->busyTrips($startDate, $endDate, $ignoreTripId)
             ->with('vehicleRequest')
-            ->get();
+            ->get() as $trip) {
+            $tripStart = Carbon::parse($trip->trip_date)->toDateString();
+            $tripEnd = $trip->vehicleRequest?->trip_end_date?->toDateString() ?? $tripStart;
+            $schedule = [
+                'start_date' => max($startDate, $tripStart),
+                'end_date' => min($endDate, $tripEnd),
+                'destination' => (string) $trip->destination,
+                'status' => (string) $trip->trip_status,
+            ];
 
-        if ($startTime && $endTime) {
-            $busyTrips = $busyTrips->filter(fn (Trip $trip) => $this->timeRangesOverlap(
-                $trip, $startDate, $endDate, $startTime, $endTime
-            ));
-        }
-
-        foreach ($busyTrips as $trip) {
-            $mark($vehicles, (int) $trip->vehicle_id, $trip);
-            $mark($drivers, (int) $trip->driver_id, $trip);
+            $scheduledTrips['vehicles'][(int) $trip->vehicle_id][] = $schedule;
+            $scheduledTrips['drivers'][(int) $trip->driver_id][] = $schedule;
         }
 
         foreach ($this->maintenanceLogsBetweenDates($startDate, $endDate)->get() as $maintenance) {
-            $vehicles[$maintenance->vehicle_id] ??= $maintenance->status === 'in_progress'
+            $vehicles[$maintenance->vehicle_id] = $maintenance->status === 'in_progress'
                 ? 'Maintenance in progress on this date'
                 : 'Scheduled maintenance on this date';
         }
 
-        return ['vehicles' => $vehicles, 'drivers' => $drivers];
+        return [
+            'unavailable' => ['vehicles' => $vehicles, 'drivers' => []],
+            'scheduled_trips' => $scheduledTrips,
+        ];
     }
 
     /**
@@ -428,30 +415,6 @@ class AllocationService
                 'date_performed' => "This vehicle already has an active trip on {$date} and cannot be scheduled for maintenance that day.",
             ]);
         }
-    }
-
-    /**
-     * Compare two complete trip intervals. Adjacent trips are allowed when one
-     * returns at exactly the time the next one departs.
-     */
-    protected function timeRangesOverlap(
-        Trip $existingTrip,
-        string $requestedStartDate,
-        string $requestedEndDate,
-        string $requestedStartTime,
-        string $requestedEndTime
-    ): bool {
-        $existingEndDate = $existingTrip->vehicleRequest?->trip_end_date?->toDateString()
-            ?? Carbon::parse($existingTrip->trip_date)->toDateString();
-        $existingStartTime = substr((string) $existingTrip->departure_time, 0, 5);
-        $existingEndTime = substr((string) ($existingTrip->estimated_return_time ?: '23:59:59'), 0, 8);
-
-        $existingStart = Carbon::parse(Carbon::parse($existingTrip->trip_date)->toDateString() . ' ' . $existingStartTime);
-        $existingEnd = Carbon::parse($existingEndDate . ' ' . $existingEndTime);
-        $requestedStart = Carbon::parse($requestedStartDate . ' ' . $requestedStartTime);
-        $requestedEnd = Carbon::parse($requestedEndDate . ' ' . $requestedEndTime);
-
-        return $existingStart->lt($requestedEnd) && $existingEnd->gt($requestedStart);
     }
 
     protected function assertRequestIsApproved(VehicleRequest $vehicleRequest, bool $allowPending = false): void
@@ -481,7 +444,7 @@ class AllocationService
 
     protected function assertVehicleReady(Vehicle $vehicle): void
     {
-        // 'in_use' is allowed: the dates block it (assertNoConflicts), not the status.
+        // 'in_use' is allowed; maintenance dates are checked separately.
         if (! $vehicle->is_active || ! in_array($vehicle->status, ['available', 'in_use'], true)) {
             throw ValidationException::withMessages([
                 'vehicle_id' => "This vehicle is currently '{$vehicle->status}' and is not ready for dispatch.",
@@ -494,8 +457,7 @@ class AllocationService
      */
     protected function assertDriverReady(Driver $driver, string $lastTripDate): void
     {
-        // is_available = false only because of another trip is not a problem (assertNoConflicts handles it).
-        // It blocks only when the driver was marked unavailable by hand and has no active trip.
+        // An active trip does not make the driver unavailable; a manual unavailable flag still does.
         if ($driver->is_active === false) {
             throw ValidationException::withMessages([
                 'driver_id' => 'This driver has been removed from the motorpool.',
@@ -524,23 +486,8 @@ class AllocationService
         }
     }
 
-    /**
-     * Checks the vehicle AND the driver together and reports every conflict in one 422 response.
-     * Candidate trips are first selected by overlapping dates, then filtered by exact start/end times.
-     *
-     * The response has:
-     *  - "conflicts": the full list (one entry for each conflicting trip and subject)
-     *  - "conflict": the first entry, kept for older code that reads a single conflict
-     */
-    protected function assertNoConflicts(
-        int $vehicleId,
-        int $driverId,
-        string $startDate,
-        string $endDate,
-        ?int $ignoreTripId,
-        ?string $startTime = null,
-        ?string $endTime = null
-    ): void {
+    protected function assertNoMaintenance(int $vehicleId, string $startDate, string $endDate): void
+    {
         $maintenance = $this->maintenanceLogsBetweenDates($startDate, $endDate)
             ->where('vehicle_id', $vehicleId)
             ->orderBy('maintenance_date')
@@ -556,43 +503,6 @@ class AllocationService
                 'vehicle_id' => "This vehicle {$reason} on {$date} and cannot be assigned for a trip that day.",
             ]);
         }
-
-        $conflicts = [];
-
-        foreach (['vehicle_id' => $vehicleId, 'driver_id' => $driverId] as $column => $id) {
-            $trips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
-                ->where("trips.{$column}", $id)
-                ->with(['vehicle', 'driver', 'vehicleRequest'])
-                ->get();
-
-            if ($startTime && $endTime) {
-                $trips = $trips->filter(fn (Trip $trip) => $this->timeRangesOverlap(
-                    $trip, $startDate, $endDate, $startTime, $endTime
-                ));
-            }
-
-            foreach ($trips as $trip) {
-                $conflicts[] = $this->conflictDetails($column, $id, $trip);
-            }
-        }
-
-        if (! $conflicts) {
-            return;
-        }
-
-        $errors = [];
-        foreach ($conflicts as $conflict) {
-            $field = $conflict['type'] === 'vehicle' ? 'vehicle_id' : 'driver_id';
-            $errors[$field][] = $conflict['message'];
-        }
-
-        // 422 with "conflicts" details for the conflict modal of the frontend.
-        throw new HttpResponseException(response()->json([
-            'message' => implode(' ', array_column($conflicts, 'message')),
-            'errors' => $errors,
-            'conflict' => $conflicts[0],
-            'conflicts' => $conflicts,
-        ], 422));
     }
 
     private function maintenanceLogsBetweenDates(string $startDate, string $endDate): Builder
@@ -602,47 +512,4 @@ class AllocationService
             ->whereBetween('maintenance_date', [$startDate, $endDate]);
     }
 
-    /**
-     * Details of one conflict, for the conflict modal.
-     *
-     * @param  string  $column  'driver_id' or 'vehicle_id'
-     * @param  Trip  $conflict  the trip that is already using the vehicle or driver
-     */
-    protected function conflictDetails(string $column, int $id, Trip $conflict): array
-    {
-        $conflict->loadMissing(['vehicle', 'driver', 'vehicleRequest']);
-
-        $isVehicle = $column === 'vehicle_id';
-        $vehicleLabel = $conflict->vehicle
-            ? trim("{$conflict->vehicle->vehicle_model} ({$conflict->vehicle->plate_number})")
-            : null;
-        $driverLabel = $conflict->driver?->full_name;
-
-        // The subject is the one being assigned, which is also the one already on the conflicting trip.
-        $subjectName = $isVehicle ? ($vehicleLabel ?? 'Vehicle') : ($driverLabel ?: "Driver #{$id}");
-
-        $startDate = Carbon::parse($conflict->trip_date)->toDateString();
-        $endDate = Carbon::parse($conflict->vehicleRequest?->trip_end_date ?? $conflict->trip_date)->toDateString();
-
-        $when = $endDate === $startDate
-            ? Carbon::parse($startDate)->format('F j, Y')
-            : Carbon::parse($startDate)->format('F j, Y') . ' to ' . Carbon::parse($endDate)->format('F j, Y');
-
-        $message = "{$subjectName} is already scheduled on {$when} at {$conflict->departure_time}"
-            . ($conflict->estimated_return_time ? " – {$conflict->estimated_return_time}" : '') . '.';
-
-        return [
-            'type' => $isVehicle ? 'vehicle' : 'driver',
-            'subject' => $subjectName,
-            'trip_id' => $conflict->id,
-            'date' => $startDate,
-            'end_date' => $endDate,
-            'start' => $conflict->departure_time,
-            'end' => $conflict->estimated_return_time,
-            'destination' => $conflict->destination,
-            'driver' => $driverLabel,
-            'vehicle' => $vehicleLabel,
-            'message' => $message,
-        ];
-    }
 }

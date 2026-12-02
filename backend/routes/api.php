@@ -50,13 +50,17 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:super_admin,administrator,staff')->group(function () {
         Route::get('/trips', [TripController::class, 'index']);
         Route::get('/trips/{trip}', [TripController::class, 'show'])->whereNumber('trip');
+        Route::get('/drivers', [DriverController::class, 'index']);
+        Route::get('/vehicles', [VehicleController::class, 'index']);
+        Route::get('/vehicles/{vehicle}/status', [VehicleController::class, 'status']);
+    });
+
+    // Trip-view state is per-user; drivers may only mark their own assigned trips viewed.
+    Route::middleware('role:super_admin,administrator,staff,driver')->group(function () {
         Route::get('/trip-views', [TripViewController::class, 'index']);
         Route::post('/trips/{trip}/view', [TripViewController::class, 'store'])
             ->whereNumber('trip')
             ->middleware('audit:VIEW_TRIP_DETAILS,trips');
-        Route::get('/drivers', [DriverController::class, 'index']);
-        Route::get('/vehicles', [VehicleController::class, 'index']);
-        Route::get('/vehicles/{vehicle}/status', [VehicleController::class, 'status']);
     });
 
     // ---------- Allocation views and ticket sharing for motorpool roles ----------
