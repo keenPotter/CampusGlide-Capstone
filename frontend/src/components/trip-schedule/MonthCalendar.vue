@@ -15,6 +15,7 @@ const props = defineProps({
   isSelectedDate: { type: Function, required: true },
   hasNewTripOnDate: { type: Function, required: true },
   isHighlighted: { type: Function, required: true },
+  multipleTripLabel: { type: String, default: 'Reserve' },
 })
 
 const emit = defineEmits(['change-month', 'open-day'])
@@ -76,7 +77,7 @@ function dayClass(day) {
           class="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-green-700 px-2 py-0.5 text-[9px] font-semibold leading-3 text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:text-[10px]"
           :aria-label="`${getTripCountForDate(day)} scheduled trips`"
         >
-          Reserve
+          {{ multipleTripLabel }}
         </span>
 
         <span

@@ -15,6 +15,7 @@ class AuditLogger
         ?string $targetTable,
         int|string|null $targetId,
         ?User $actor = null,
+        ?array $metadata = null,
     ): void {
         $userId = $actor?->getKey() ?? $request->user()?->getAuthIdentifier();
 
@@ -27,6 +28,7 @@ class AuditLogger
             'action' => $action,
             'target_table' => $targetTable,
             'target_id' => $targetId === null ? null : (string) $targetId,
+            'metadata' => $metadata === null ? null : json_encode($metadata, JSON_THROW_ON_ERROR),
             'ip_address' => $request->ip(),
             'created_at' => now(),
         ]);

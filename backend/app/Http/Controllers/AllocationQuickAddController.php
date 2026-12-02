@@ -10,6 +10,7 @@ use App\Models\PreventiveMaintenanceChecklist;
 use App\Models\Trip;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenance;
+use App\Models\User;
 use App\Services\AllocationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,7 +110,8 @@ class AllocationQuickAddController extends Controller
 
             foreach ($drivers as $driver) {
                 $hasHistory = Trip::where('driver_id', $driver->id)->exists()
-                    || Allocation::where('driver_id', $driver->id)->exists();
+                    || Allocation::where('driver_id', $driver->id)->exists()
+                    || User::where('driver_id', $driver->id)->exists();
 
                 if ($hasHistory) {
                     $driver->update(['is_active' => false, 'is_available' => false, 'assigned_vehicle_id' => null]);

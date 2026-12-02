@@ -14,11 +14,11 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     // Account role identifiers used by authentication and route authorization.
+    public const ROLE_SUPER_ADMIN = 'super_admin';
     public const ROLE_ADMINISTRATOR = 'administrator';
     public const ROLE_FACULTY = 'faculty';
     public const ROLE_STAFF = 'staff';
-    public const MAX_ACTIVE_ADMINISTRATORS = 2;
-
+    public const ROLE_DRIVER = 'driver';
     protected $fillable = [
         'email',
         'password',
@@ -27,6 +27,7 @@ class User extends Authenticatable
         'position',
         'phone_number',
         'role',
+        'driver_id',
         'is_active',
         'deletion_requested_at',
     ];
@@ -68,5 +69,10 @@ class User extends Authenticatable
     public function vehicleRequests()
     {
         return $this->hasMany(VehicleRequest::class, 'requester_id');
+    }
+
+    public function driver()
+    {
+        return $this->belongsTo(Driver::class);
     }
 }

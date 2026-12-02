@@ -16,13 +16,14 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import ConflictModal from '@/components/allocations/ConflictModal.vue'
 
-// Approves a pending vehicle request and assigns its vehicle and driver in one step.
+// Assigns a vehicle and driver to a request; approval is optional for existing Admin workflows.
 // The modal is open when `request` is set. `done` is sent after it was saved.
 // The request is approved only when the administrator saves.
 // If the window is closed without saving, the request stays pending.
 // Vehicles and drivers that are not available on the trip dates cannot be picked.
 const props = defineProps({
   request: { type: Object, default: null },
+  approveRequest: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['close', 'done'])
@@ -119,7 +120,7 @@ async function save() {
       driver_id: Number(form.driver_id),
       notes: form.notes || null,
       // The backend approves the request and saves the assignment together.
-      approve_request: true,
+      approve_request: props.approveRequest,
     })
     notifications.refresh()
     emit('done')
@@ -134,7 +135,9 @@ async function save() {
     errors.value = validationErrors(error)
     formError.value =
       errors.value.vehicle_request_id ??
-      (Object.keys(errors.value).length ? '' : errorMessage(error, 'Unable to approve and assign this request.'))
+      (Object.keys(errors.value).length
+        ? ''
+        : errorMessage(error, props.approveRequest ? 'Unable to approve and assign this request.' : 'Unable to allocate this approved request.'))
   } finally {
     saving.value = false
   }
@@ -152,7 +155,7 @@ function closeConflict() {
 <template>
   <BaseModal
     :open="Boolean(request)"
-    title="Approve and assign"
+    :title="approveRequest ? 'Approve and assign' : 'Allocate approved request'"
     :subtitle="request ? `Request #${request.id} — ${request.destination}` : ''"
     @close="emit('close')"
   >
@@ -166,7 +169,12 @@ function closeConflict() {
       </div>
 
       <p class="rounded-card border-l-4 border-secondary bg-secondary-50 p-3 text-small text-secondary-700">
+        <template v-if="approveRequest">
         The request is approved only after you save. If you close this window, it stays pending.
+        </template>
+        <template v-else>
+          This request is already approved. Saving assigns its vehicle and driver and adds it to the trip schedule.
+        </template>
       </p>
 
       <BaseSelect
@@ -210,7 +218,7 @@ function closeConflict() {
     <template #footer>
       <BaseButton variant="outline" @click="emit('close')">Cancel</BaseButton>
       <BaseButton :loading="saving" :disabled="loadingOptions" @click="save">
-        Approve and assign
+        {{ approveRequest ? 'Approve and assign' : 'Allocate trip' }}
       </BaseButton>
     </template>
   </BaseModal>

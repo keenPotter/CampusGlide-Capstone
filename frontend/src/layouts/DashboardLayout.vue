@@ -29,7 +29,7 @@ const navigation = computed(() => {
       { name: 'New Request', to: { name: 'requests.create' }, icon: 'plus' },
       {
         name: 'My Trip Schedule',
-        to: { name: 'facultyTripSchedule' },
+        to: { name: 'myTrips' },
         icon: 'calendar',
       },
       {
@@ -39,37 +39,49 @@ const navigation = computed(() => {
       },
     )
   }
-  if (auth.isAdministratorOrStaff) {
+  if (auth.isDriver) {
     items.push(
-      {
+      { name: 'My Trips', to: { name: 'myTrips' }, icon: 'calendar' },
+      { name: 'My Trip Calendar', to: { name: 'driverTripCalendar' }, icon: 'calendar' },
+    )
+  }
+  if (auth.isAdministratorOrStaff) {
+    if (auth.canApproveRequests) {
+      items.push({
         name: 'Vehicle Requests',
         to: { name: 'requests.index' },
         icon: 'list',
         also: ['requests.show'],
         badge: notifications.pendingRequests,
-      },
+      })
+    }
+
+    items.push(
       {
         name: 'Allocations',
         to: { name: 'allocations' },
         icon: 'car',
         badge: notifications.needsAllocation,
       },
-      {
+      { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
+    )
+
+    if (auth.canApproveRequests) {
+      items.push({
         name: 'Date Change Requests',
         to: { name: 'tripModificationRequests' },
         icon: 'calendar',
         badge: notifications.pendingDateChanges,
-      },
-      { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
-      {
+      })
+      items.push({
         name: 'Maintenance',
         to: { name: 'maintenance' },
         icon: 'wrench',
         badge: notifications.openMaintenance,
-      },
-    )
+      })
+    }
 
-    if (auth.isAdministrator) {
+    if (auth.isSuperAdmin) {
       items.push(
         { name: 'Users', to: { name: 'users.index' }, icon: 'users' },
         { name: 'Audit Log', to: { name: 'auditLogs' }, icon: 'shield' },
@@ -101,7 +113,7 @@ function badgeLabel(count) {
   return count > 99 ? '99+' : String(count)
 }
 
-// Administrators and staff see the operational numbers.
+// Motorpool roles see the operational numbers.
 function refreshBadges() {
   if (auth.isAdministratorOrStaff) {
     notifications.refresh()

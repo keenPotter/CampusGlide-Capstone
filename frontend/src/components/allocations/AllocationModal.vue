@@ -26,6 +26,7 @@ import ConflictModal from '@/components/allocations/ConflictModal.vue'
 const props = defineProps({
   open: { type: Boolean, default: false },
   allocation: { type: Object, default: null },
+  canChangeDate: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['close', 'saved'])
@@ -285,8 +286,10 @@ function closeConflict() {
         label="Trip date"
         type="date"
         :min="todayIso()"
-        :disabled="dateLocked"
-        :hint="dateLocked ? 'The date is locked. Only scheduled trips can be moved to another date.' : ''"
+        :disabled="dateLocked || !canChangeDate"
+        :hint="dateLocked
+          ? 'The date is locked. Only scheduled trips can be moved to another date.'
+          : (!canChangeDate ? 'Only Admins can approve trip date changes.' : '')"
         :error="errors.new_date"
       />
 

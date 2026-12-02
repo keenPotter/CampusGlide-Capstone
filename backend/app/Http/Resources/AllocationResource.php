@@ -48,7 +48,7 @@ class AllocationResource extends JsonResource
                 'vehicle_model' => $this->vehicle?->vehicle_model,
                 'capacity' => $this->vehicle?->capacity,
             ],
-            // A driver is a record only (no login): name, contact number and license.
+            // Allocations reference the fleet driver profile; login accounts are separate.
             'driver' => [
                 'id' => $this->driver?->id,
                 'name' => $this->driver?->full_name,

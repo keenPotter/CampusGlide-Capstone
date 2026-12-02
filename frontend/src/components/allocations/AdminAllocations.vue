@@ -26,6 +26,7 @@ import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
 import AllocationModal from '@/components/allocations/AllocationModal.vue'
+import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.vue'
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
@@ -37,9 +38,11 @@ import { Pencil } from 'lucide-vue-next'
 const toast = useToast()
 const notifications = useNotificationStore()
 const auth = useAuthStore()
+const canManageFleet = computed(() => auth.isSuperAdmin)
 
 const {
   admins,
+  approvedRequests,
   loading,
   loadError,
   counts,
@@ -74,6 +77,7 @@ const editing = ref(null)
 const viewTarget = ref(null)
 const printTarget = ref(null)
 const printNotice = ref('')
+const assigningRequest = ref(null)
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
@@ -251,6 +255,13 @@ async function onSaved() {
   toast.success('Allocation updated.')
 }
 
+async function onAssigned() {
+  const request = assigningRequest.value
+  assigningRequest.value = null
+  await reload()
+  toast.success(`Request #${request.id} allocated and scheduled.`)
+}
+
 function openPrint(allocation, notice = '') {
   printNotice.value = notice
   printTarget.value = allocation
@@ -325,6 +336,29 @@ function onResourcesRemoved({ kind, ids }) {
 
     <LoadError :message="loadError" @retry="reload" />
 
+    <BaseCard
+      v-if="auth.isAdministratorOrStaff && approvedRequests.length"
+      title="Approved requests awaiting allocation"
+      subtitle="Assign an available vehicle and driver to an approved request."
+      :padded="false"
+    >
+      <ul class="divide-y divide-line">
+        <li
+          v-for="request in approvedRequests"
+          :key="request.id"
+          class="flex flex-col gap-3 p-card sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div class="min-w-0">
+            <p class="font-medium">{{ request.destination || 'Destination not specified' }}</p>
+            <p class="text-small text-ink-muted">
+              {{ formatDate(request.trip_date) }} · {{ request.requester_name || 'Requester unavailable' }}
+            </p>
+          </div>
+          <BaseButton size="sm" @click="assigningRequest = request">Allocate trip</BaseButton>
+        </li>
+      </ul>
+    </BaseCard>
+
     <!-- Conflict banner -->
     <div
       v-if="conflictedAllocations.length"
@@ -354,7 +388,7 @@ function onResourcesRemoved({ kind, ids }) {
     <div class="grid grid-cols-1 gap-page lg:grid-cols-2">
       <BaseCard title="Vehicles" subtitle="Availability today" :padded="false">
         <template #actions>
-          <div v-if="auth.isAdministratorOrStaff" class="flex flex-wrap gap-2">
+          <div v-if="canManageFleet" class="flex flex-wrap gap-2">
             <BaseButton
               size="sm"
               variant="outline"
@@ -377,7 +411,7 @@ function onResourcesRemoved({ kind, ids }) {
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
             <button
-              v-if="auth.isAdministratorOrStaff"
+              v-if="canManageFleet"
               type="button"
               class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
               :title="`Edit ${item.plate_number}`"
@@ -398,7 +432,7 @@ function onResourcesRemoved({ kind, ids }) {
 
       <BaseCard title="Drivers" subtitle="Availability today" :padded="false">
         <template #actions>
-          <div v-if="auth.isAdministratorOrStaff" class="flex flex-wrap gap-2">
+          <div v-if="canManageFleet" class="flex flex-wrap gap-2">
             <BaseButton
               size="sm"
               variant="outline"
@@ -422,7 +456,7 @@ function onResourcesRemoved({ kind, ids }) {
               </p>
             </div>
             <button
-              v-if="auth.isAdministratorOrStaff"
+              v-if="canManageFleet"
               type="button"
               class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
               :title="`Edit ${item.name}`"
@@ -700,19 +734,27 @@ function onResourcesRemoved({ kind, ids }) {
       v-if="auth.isAdministratorOrStaff"
       :open="modalOpen"
       :allocation="editing"
+      :can-change-date="auth.canApproveRequests"
       @close="modalOpen = false"
       @saved="onSaved"
     />
 
+    <ApproveAssignModal
+      :request="assigningRequest"
+      :approve-request="false"
+      @close="assigningRequest = null"
+      @done="onAssigned"
+    />
+
     <QuickAddModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="canManageFleet"
       :kind="quickAdd"
       @close="quickAdd = ''"
       @created="onQuickAdded"
     />
 
     <EditResourceModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="canManageFleet"
       :kind="editTarget?.kind ?? ''"
       :item="editTarget?.item ?? null"
       @close="editTarget = null"
@@ -720,7 +762,7 @@ function onResourcesRemoved({ kind, ids }) {
     />
 
     <RemoveResourcesModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="canManageFleet"
       :kind="removeKind"
       :items="removeKind === 'driver' ? driverList : vehicleList"
       :busy-ids="busyIds[removeKind] ?? new Set()"

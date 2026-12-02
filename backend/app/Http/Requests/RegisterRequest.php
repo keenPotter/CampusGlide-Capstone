@@ -9,11 +9,10 @@ class RegisterRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // Only administrators can create accounts.
         $user = $this->user();
 
         return $user !== null
-            && $user->hasRole('administrator')
+            && $user->hasRole('super_admin')
             && $user->is_active;
     }
 
@@ -24,7 +23,14 @@ class RegisterRequest extends FormRequest
             'last_name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'role' => ['required', Rule::in(['administrator', 'faculty', 'staff'])],
+            'role' => ['required', Rule::in(['faculty', 'staff', 'driver'])],
+            'driver_id' => [
+                Rule::requiredIf(fn () => $this->input('role') === 'driver'),
+                'nullable',
+                'integer',
+                Rule::exists('drivers', 'id')->where('is_active', true),
+                'unique:users,driver_id',
+            ],
             // The position is printed on the vehicle request form.
             'position' => ['nullable', 'string', 'max:255'],
             'phone_number' => ['nullable', 'string', 'max:20'],

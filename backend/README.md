@@ -42,7 +42,7 @@ Herd serves the Laravel page at the Herd `.test` domain assigned to the project.
 
 The supplied database's `vehicle_maintenance` table does not initially include `next_due_date`; the included migration adds it.
 
-This standalone Sprint 3 package leaves authentication middleware off the maintenance routes so the Vue UI can be tested immediately. When integrating into the complete CampusGlide application, restore your existing Sanctum/administrator middleware group.
+The API uses Sanctum authentication and role middleware. Maintenance routes are restricted to Super Admin and Admin accounts; Staff can manage vehicles and drivers and allocate approved requests, but cannot approve requests or date changes. Driver accounts are linked to a fleet driver profile and can view only trips assigned to that profile. Admin and Super Admin assignments are restricted to the password-confirmed role-transfer workflow in User Management, which revokes outgoing tokens and records transfer details in Audit Logs. Run `php artisan migrate` after deployment to add the audit metadata column used for those details.
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 <p align="center">

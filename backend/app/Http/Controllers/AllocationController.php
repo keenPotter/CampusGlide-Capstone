@@ -9,6 +9,7 @@ use App\Models\Allocation;
 use App\Models\Driver;
 use App\Models\RescheduleRequest;
 use App\Models\Trip;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleRequest;
 use App\Services\AllocationService;
@@ -122,8 +123,8 @@ class AllocationController extends Controller
     /**
      * GET /api/allocation-options
      * Fills the allocation page's vehicle and driver choices (route middleware).
-     * - vehicles and drivers: every usable vehicle and every driver, each with
-     *   `available` and `unavailable_reason` for the chosen dates
+     * - vehicles and drivers: usable vehicles and active driver profiles without
+     *   a deactivated Driver account, each with availability for the chosen dates
      *
      * Query params (all optional):
      *   ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD  the dates to check (default: today)
@@ -168,6 +169,9 @@ class AllocationController extends Controller
             ->values();
 
         $drivers = Driver::where('is_active', true)
+            ->whereDoesntHave('user', fn ($query) =>
+                $query->where('role', User::ROLE_DRIVER)->where('is_active', false)
+            )
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->get()
@@ -201,6 +205,12 @@ class AllocationController extends Controller
     public function store(StoreAllocationRequest $request)
     {
         $vehicleRequest = VehicleRequest::findOrFail($request->vehicle_request_id);
+        if (
+            $request->user()->hasRole('staff')
+            && ($request->boolean('approve_request') || $vehicleRequest->status !== 'approved')
+        ) {
+            abort(403, 'Staff may allocate only requests already approved by an Admin.');
+        }
         $vehicle = Vehicle::findOrFail($request->vehicle_id);
         $driver = Driver::findOrFail($request->driver_id);
 
@@ -230,6 +240,10 @@ class AllocationController extends Controller
      */
     public function update(UpdateAllocationRequest $request, Allocation $allocation)
     {
+        if ($request->user()->hasRole('staff') && $request->filled('new_date')) {
+            abort(403, 'Staff cannot approve or directly apply trip date changes.');
+        }
+
         $trip = $allocation->trip;
 
         $vehicle = $request->filled('vehicle_id') ? Vehicle::findOrFail($request->vehicle_id) : $allocation->vehicle;
@@ -263,17 +277,17 @@ class AllocationController extends Controller
             ]);
         }
 
-        if ($wasActive && ($vehicleChanged || $driverChanged || $dateChanged)) {
-            $this->allocations->assertAssignable(
-                $trip->vehicleRequest,
-                $vehicle,
-                $driver,
-                $trip,
-                $dateChanged ? $newDate : null
-            );
-        }
+        DB::transaction(function () use ($request, $allocation, $trip, $vehicle, $driver, $vehicleChanged, $driverChanged, $newStatus, $dateChanged, $newDate, $wasActive) {
+            if ($wasActive && ($vehicleChanged || $driverChanged || $dateChanged)) {
+                $this->allocations->assertAssignable(
+                    $trip->vehicleRequest,
+                    $vehicle,
+                    $driver,
+                    $trip,
+                    $dateChanged ? $newDate : null
+                );
+            }
 
-        DB::transaction(function () use ($request, $allocation, $trip, $vehicle, $driver, $vehicleChanged, $driverChanged, $newStatus, $dateChanged, $newDate) {
             if ($vehicleChanged) {
                 Vehicle::where('id', $trip->vehicle_id)->update(['status' => 'available']);
                 Vehicle::where('id', $vehicle->id)->update(['status' => 'in_use']);

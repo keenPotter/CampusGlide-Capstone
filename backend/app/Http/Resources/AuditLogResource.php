@@ -20,6 +20,7 @@ class AuditLogResource extends JsonResource
             'action' => $this->action,
             'target_table' => $this->target_table,
             'target_id' => $this->target_id,
+            'metadata' => $this->metadata,
             'ip_address' => $this->ip_address,
         ];
     }

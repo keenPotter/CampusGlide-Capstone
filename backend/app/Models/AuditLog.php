@@ -16,6 +16,7 @@ class AuditLog extends Model
     {
         return [
             'created_at' => 'immutable_datetime',
+            'metadata' => 'array',
         ];
     }
 

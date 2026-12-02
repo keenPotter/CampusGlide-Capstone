@@ -34,4 +34,9 @@ class Driver extends Model
             get: fn () => trim("{$this->first_name} {$this->last_name}"),
         );
     }
+
+    public function user()
+    {
+        return $this->hasOne(User::class, 'driver_id');
+    }
 }

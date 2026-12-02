@@ -13,10 +13,11 @@ export function useAllocations() {
   const auth = useAuthStore()
 
   // Administrators and staff use the full allocation page.
-  const canManage = computed(() => auth.isAdministrator || auth.isStaff)
+  const canManage = computed(() => auth.isAdministratorOrStaff)
 
   const allocations = ref([])
   const dateChanges = ref([])
+  const approvedRequests = ref([])
 
   // Administrators and staff only
   const vehicles = ref([])
@@ -37,26 +38,25 @@ export function useAllocations() {
       // on this call, so the other lists below already show the updated status.
       const allocationRows = unwrap(await api.get('/allocations', { params: { per_page: 100 } }))
 
-      const calls = [api.get('/reschedule-requests')]
-
-      if (canManage.value) {
-        calls.push(
-          api.get('/allocation-options', {
-            params: { skip_completion: 1 },
-          }),
-          api.get('/admins'),
-        )
-      }
-
-      const [changeRows, options, adminRows] = (await Promise.all(calls)).map(unwrap)
+      const [changeResponse, optionsResponse, adminsResponse, approvedResponse] = await Promise.all([
+        auth.canApproveRequests ? api.get('/reschedule-requests') : Promise.resolve(null),
+        canManage.value
+          ? api.get('/allocation-options', { params: { skip_completion: 1 } })
+          : Promise.resolve(null),
+        canManage.value ? api.get('/admins') : Promise.resolve(null),
+        canManage.value ? api.get('/vehicle-requests/approved') : Promise.resolve(null),
+      ])
+      const changeRows = changeResponse ? unwrap(changeResponse) : []
 
       allocations.value = allocationRows
       dateChanges.value = changeRows
 
       if (canManage.value) {
+        const options = unwrap(optionsResponse)
         vehicles.value = options.vehicles
         drivers.value = options.drivers
-        admins.value = adminRows
+        admins.value = unwrap(adminsResponse)
+        approvedRequests.value = unwrap(approvedResponse)
       }
     } catch (error) {
       loadError.value = errorMessage(error, 'Unable to load allocations.')
@@ -176,6 +176,7 @@ export function useAllocations() {
   return {
     allocations,
     dateChanges,
+    approvedRequests,
     vehicles,
     drivers,
     admins,

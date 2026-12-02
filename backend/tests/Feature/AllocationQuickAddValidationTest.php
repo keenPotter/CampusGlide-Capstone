@@ -12,13 +12,13 @@ class AllocationQuickAddValidationTest extends TestCase
 
     public function test_vehicle_quick_add_requires_a_valid_capacity(): void
     {
-        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $payload = [
             'plate_number' => 'CAP-001',
             'vehicle_model' => 'Toyota HiAce',
         ];
 
-        $this->actingAs($administrator, 'sanctum')
+        $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/allocation-vehicles', $payload)
             ->assertUnprocessable()
             ->assertJsonValidationErrors('capacity');
@@ -30,7 +30,7 @@ class AllocationQuickAddValidationTest extends TestCase
 
     public function test_driver_quick_add_requires_an_eleven_digit_philippine_mobile_number(): void
     {
-        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $payload = [
             'name' => 'Jordan Lee',
             'contact_number' => '0912345678',
@@ -38,7 +38,7 @@ class AllocationQuickAddValidationTest extends TestCase
             'license_expiry_date' => now()->addYear()->toDateString(),
         ];
 
-        $this->actingAs($administrator, 'sanctum')
+        $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/allocation-drivers', $payload)
             ->assertUnprocessable()
             ->assertJsonValidationErrors('contact_number');
