@@ -431,20 +431,6 @@ function onResourcesRemoved({ kind, ids }) {
       </BaseCard>
 
       <BaseCard title="Drivers" subtitle="Availability today" :padded="false">
-        <template #actions>
-          <div v-if="canManageFleet" class="flex flex-wrap gap-2">
-            <BaseButton
-              size="sm"
-              variant="outline"
-              :disabled="!driverList.length"
-              @click="removeKind = 'driver'"
-            >
-              Remove
-            </BaseButton>
-            <BaseButton size="sm" @click="quickAdd = 'driver'">+ Add driver</BaseButton>
-          </div>
-        </template>
-
         <EmptyState v-if="!loading && !driverList.length" title="No drivers found" />
         <ul v-else class="max-h-80 divide-y divide-line overflow-y-auto">
           <li v-for="item in driverList" :key="item.id" class="flex items-center gap-3 px-card py-3">
