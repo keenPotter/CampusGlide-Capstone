@@ -6,14 +6,13 @@ const routes = [
   {
     path: '/login',
     name: 'login',
-    component: () => import('@/views/LoginView.vue'),
+    component: () => import('@/views/LoginFormView.vue'),
     meta: { guestOnly: true },
   },
   {
     path: '/login/sign-in',
     name: 'login.form',
-    component: () => import('@/views/LoginFormView.vue'),
-    meta: { guestOnly: true },
+    redirect: (to) => ({ name: 'login', query: to.query }),
   },
   {
     path: '/dashboard',

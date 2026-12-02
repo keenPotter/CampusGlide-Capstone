@@ -20,7 +20,6 @@ class LoginSecurityTest extends TestCase
         $credentials = [
             'email' => 'person@example.edu',
             'password' => 'correct-password',
-            'role' => 'faculty',
         ];
         $headers = ['X-Client-Session' => '01234567-89ab-cdef'];
 
@@ -42,7 +41,6 @@ class LoginSecurityTest extends TestCase
         $credentials = [
             'email' => 'person@example.edu',
             'password' => 'incorrect-password',
-            'role' => 'faculty',
         ];
 
         $incorrectPassword = $this->postJson('/api/login', $credentials, $headers)
@@ -61,20 +59,26 @@ class LoginSecurityTest extends TestCase
                 'email' => ['This account has been deactivated.'],
             ]);
 
-        $user->update(['is_active' => true]);
-        $wrongRole = $this->postJson('/api/login', [
-            ...$credentials,
-            'password' => 'correct-password',
-            'role' => 'staff',
-        ], $headers)
-            ->assertUnprocessable()
-            ->assertJsonPath('errors', [
-                'role' => ['The selected account type does not match this account.'],
-            ]);
-
         $this->assertNull($incorrectPassword->json('token'));
         $this->assertNull($inactiveAccount->json('token'));
-        $this->assertNull($wrongRole->json('token'));
+    }
+
+    public function test_login_identifies_the_role_from_the_account(): void
+    {
+        foreach (['administrator', 'staff', 'faculty'] as $role) {
+            $user = User::factory()->create([
+                'email' => $role . '@example.edu',
+                'password' => 'correct-password',
+                'role' => $role,
+            ]);
+
+            $this->postJson('/api/login', [
+                'email' => $user->email,
+                'password' => 'correct-password',
+            ], ['X-Client-Session' => '01234567-89ab-cdef'])
+                ->assertOk()
+                ->assertJsonPath('user.role', $role);
+        }
     }
 
     public function test_repeated_failed_attempts_are_rate_limited(): void
@@ -82,7 +86,6 @@ class LoginSecurityTest extends TestCase
         $credentials = [
             'email' => 'unknown@example.edu',
             'password' => 'incorrect-password',
-            'role' => 'faculty',
         ];
         $headers = ['X-Client-Session' => '01234567-89ab-cdef'];
 
@@ -98,7 +101,6 @@ class LoginSecurityTest extends TestCase
         $this->postJson('/api/login', [
             'email' => ['invalid'],
             'password' => ['invalid'],
-            'role' => 'faculty',
         ], ['X-Client-Session' => '01234567-89ab-cdef'])->assertUnprocessable();
     }
 }

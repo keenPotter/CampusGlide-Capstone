@@ -75,7 +75,6 @@ class AuditLogTest extends TestCase
         $this->postJson('/api/login', [
             'email' => $user->email,
             'password' => 'correct-password',
-            'role' => User::ROLE_FACULTY,
         ], ['X-Client-Session' => '01234567-89ab-cdef'])
             ->assertOk();
 
