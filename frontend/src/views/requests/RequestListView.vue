@@ -124,7 +124,11 @@ function requesterName(request) {
 
 // Reset the filters too, because the store is shared with other pages.
 onMounted(() => {
-  store.fetch({ status: '', trip_type: '', month: '', year: '', search: '', page: 1 })
+  store.fetch({
+    status: '', trip_type: '', month: '', year: '',
+    month_from: '', month_to: '', year_from: '', year_to: '',
+    search: '', page: 1,
+  })
   loadTripTypeCounts()
   statusRefreshTimer = window.setInterval(refreshStatuses, 60_000)
 })
@@ -164,6 +168,10 @@ async function loadTripTypeCounts() {
     status: store.filters.status || undefined,
     month: store.filters.month || undefined,
     year: store.filters.year || undefined,
+    month_from: store.filters.month_from || undefined,
+    month_to: store.filters.month_to || undefined,
+    year_from: store.filters.year_from || undefined,
+    year_to: store.filters.year_to || undefined,
     search: (store.filters.search || search.value).trim() || undefined,
     page: 1,
     per_page: 1,
@@ -202,12 +210,32 @@ function changeType(value) {
 }
 
 function changeMonth(value) {
-  store.fetch({ month: value, search: search.value, page: 1 })
+  store.fetch({ month: value, month_from: '', month_to: '', search: search.value, page: 1 })
   loadTripTypeCounts()
 }
 
 function changeYear(value) {
-  store.fetch({ year: value, search: search.value, page: 1 })
+  store.fetch({ year: value, year_from: '', year_to: '', search: search.value, page: 1 })
+  loadTripTypeCounts()
+}
+
+function changeMonthRange(field, value) {
+  store.fetch({
+    month: '',
+    [field]: value,
+    search: search.value,
+    page: 1,
+  })
+  loadTripTypeCounts()
+}
+
+function changeYearRange(field, value) {
+  store.fetch({
+    year: '',
+    [field]: value,
+    search: search.value,
+    page: 1,
+  })
   loadTripTypeCounts()
 }
 
@@ -348,7 +376,7 @@ function onDisapproved() {
           label="Trip type"
           @update:model-value="changeType"
         />
-        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3 lg:col-span-4">
+        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-5 lg:col-span-4">
           <BaseSelect
             :model-value="store.filters.status"
             :options="statusOptions"
@@ -357,18 +385,32 @@ function onDisapproved() {
             @update:model-value="changeStatus"
           />
           <BaseSelect
-            :model-value="store.filters.month"
+            :model-value="store.filters.month_from"
             :options="MONTH_OPTIONS"
-            placeholder="All months"
+            placeholder="Month from"
             allow-empty
-            @update:model-value="changeMonth"
+            @update:model-value="changeMonthRange('month_from', $event)"
           />
           <BaseSelect
-            :model-value="store.filters.year"
-            :options="YEAR_OPTIONS"
-            placeholder="All years"
+            :model-value="store.filters.month_to"
+            :options="MONTH_OPTIONS"
+            placeholder="Month to"
             allow-empty
-            @update:model-value="changeYear"
+            @update:model-value="changeMonthRange('month_to', $event)"
+          />
+          <BaseSelect
+            :model-value="store.filters.year_from"
+            :options="YEAR_OPTIONS"
+            placeholder="Year from"
+            allow-empty
+            @update:model-value="changeYearRange('year_from', $event)"
+          />
+          <BaseSelect
+            :model-value="store.filters.year_to"
+            :options="YEAR_OPTIONS"
+            placeholder="Year to"
+            allow-empty
+            @update:model-value="changeYearRange('year_to', $event)"
           />
         </div>
       </div>

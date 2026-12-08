@@ -36,6 +36,10 @@ class MaintenanceLogController extends Controller
         $request->validate([
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:1900,2200'],
+            'month_from' => ['nullable', 'integer', 'between:1,12'],
+            'month_to' => ['nullable', 'integer', 'between:1,12'],
+            'year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'year_to' => ['nullable', 'integer', 'between:1900,2200'],
         ]);
 
         $query = VehicleMaintenance::query()->with(self::VEHICLE_COLUMNS);
@@ -74,10 +78,20 @@ class MaintenanceLogController extends Controller
 
         if ($request->filled('year')) {
             $query->whereYear('maintenance_date', $request->query('year'));
+        } elseif ($request->filled('year_from')) {
+            $query->whereYear('maintenance_date', '>=', $request->query('year_from'));
+        }
+        if ($request->filled('year_to') && !$request->filled('year')) {
+            $query->whereYear('maintenance_date', '<=', $request->query('year_to'));
         }
 
         if ($request->filled('month')) {
             $query->whereMonth('maintenance_date', $request->query('month'));
+        } elseif ($request->filled('month_from')) {
+            $query->whereMonth('maintenance_date', '>=', $request->query('month_from'));
+        }
+        if ($request->filled('month_to') && !$request->filled('month')) {
+            $query->whereMonth('maintenance_date', '<=', $request->query('month_to'));
         }
 
         $summaryQuery = VehicleMaintenance::query();

@@ -41,6 +41,10 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
   const listStatus = ref('')
   const listMonth = ref('')
   const listYear = ref('')
+  const listMonthFrom = ref('')
+  const listMonthTo = ref('')
+  const listYearFrom = ref('')
+  const listYearTo = ref('')
   const listPage = ref(1)
   const tripListItems = ref([])
   const tripListMeta = ref({ current_page: 1, last_page: 1, total: 0 })
@@ -184,6 +188,10 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
           status: listStatus.value || undefined,
           month: listMonth.value || undefined,
           year: listYear.value || undefined,
+          month_from: listMonthFrom.value || undefined,
+          month_to: listMonthTo.value || undefined,
+          year_from: listYearFrom.value || undefined,
+          year_to: listYearTo.value || undefined,
           search: listSearch.value.trim() || undefined,
         },
       })
@@ -200,7 +208,7 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     }
   }
 
-  watch([currentView, currentTripType, listSearch, listStatus, listMonth, listYear], () => {
+  watch([currentView, currentTripType, listSearch, listStatus, listMonth, listYear, listMonthFrom, listMonthTo, listYearFrom, listYearTo], () => {
     if (listPage.value !== 1) {
       listPage.value = 1
     } else if (currentView.value === 'list') {
@@ -406,6 +414,10 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     listStatus,
     listMonth,
     listYear,
+    listMonthFrom,
+    listMonthTo,
+    listYearFrom,
+    listYearTo,
     tripListItems,
     tripListMeta,
     tripListLoading,

@@ -70,6 +70,10 @@ const {
   listStatus,
   listMonth,
   listYear,
+  listMonthFrom,
+  listMonthTo,
+  listYearFrom,
+  listYearTo,
   tripListItems,
   tripListMeta,
   tripListLoading,
@@ -188,11 +192,13 @@ onMounted(() => {
     <SegmentedControl v-model="currentTripType" :options="typeOptions" label="Trip type" />
     <SegmentedControl v-model="currentView" :options="viewOptions" label="Schedule view" />
 
-    <div v-if="currentView === 'list'" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div v-if="currentView === 'list'" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
       <BaseInput v-model="listSearch" type="search" placeholder="Search trips..." />
       <BaseSelect v-model="listStatus" :options="listStatusOptions" placeholder="All statuses" allow-empty />
-      <BaseSelect v-model="listMonth" :options="MONTH_OPTIONS" placeholder="All months" allow-empty />
-      <BaseSelect v-model="listYear" :options="YEAR_OPTIONS" placeholder="All years" allow-empty />
+      <BaseSelect v-model="listMonthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
+      <BaseSelect v-model="listMonthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
+      <BaseSelect v-model="listYearFrom" :options="YEAR_OPTIONS" placeholder="Year from" allow-empty />
+      <BaseSelect v-model="listYearTo" :options="YEAR_OPTIONS" placeholder="Year to" allow-empty />
     </div>
 
     <LoadError :message="loadError" @retry="fetchTrips" />

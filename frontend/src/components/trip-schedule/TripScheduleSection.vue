@@ -22,6 +22,10 @@ const selectedMonth = ref(String(new Date().getMonth() + 1))
 const selectedYear = ref(String(new Date().getFullYear()))
 const listMonth = ref('')
 const listYear = ref('')
+const listMonthFrom = ref('')
+const listMonthTo = ref('')
+const listYearFrom = ref('')
+const listYearTo = ref('')
 const listStatus = ref('')
 const search = ref('')
 const page = ref(1)
@@ -169,6 +173,17 @@ const filteredTrips = computed(() => {
       )) {
         return false
       }
+
+      if (listMonthFrom.value) {
+        const from = toDateString(new Date(Number(listYearFrom.value || new Date().getFullYear()), Number(listMonthFrom.value) - 1, 1))
+        if (getTripEndDate(trip) < from) return false
+      }
+      if (listMonthTo.value) {
+        const to = toDateString(new Date(Number(listYearTo.value || new Date().getFullYear()), Number(listMonthTo.value), 0))
+        if (getTripStartDate(trip) > to) return false
+      }
+      if (listYearFrom.value && getTripEndDate(trip) < `${listYearFrom.value}-01-01`) return false
+      if (listYearTo.value && getTripStartDate(trip) > `${listYearTo.value}-12-31`) return false
     }
 
     return true
@@ -223,15 +238,27 @@ watch(filteredTrips, () => {
             allow-empty
           />
           <BaseSelect
-            v-model="listMonth"
+            v-model="listMonthFrom"
             :options="MONTH_OPTIONS"
-            placeholder="All months"
+            placeholder="Month from"
             allow-empty
           />
           <BaseSelect
-            v-model="listYear"
+            v-model="listMonthTo"
+            :options="MONTH_OPTIONS"
+            placeholder="Month to"
+            allow-empty
+          />
+          <BaseSelect
+            v-model="listYearFrom"
             :options="YEAR_OPTIONS"
-            placeholder="All years"
+            placeholder="Year from"
+            allow-empty
+          />
+          <BaseSelect
+            v-model="listYearTo"
+            :options="YEAR_OPTIONS"
+            placeholder="Year to"
             allow-empty
           />
         </template>

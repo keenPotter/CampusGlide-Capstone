@@ -74,6 +74,10 @@ const fVehicle = ref('')
 const fType = ref('')
 const fMonth = ref('')
 const fYear = ref('')
+const fMonthFrom = ref('')
+const fMonthTo = ref('')
+const fYearFrom = ref('')
+const fYearTo = ref('')
 const page = ref(1)
 
 const showForm = ref(false)
@@ -110,6 +114,10 @@ async function loadAll() {
       type: fType.value,
       month: fMonth.value,
       year: fYear.value,
+      month_from: fMonthFrom.value,
+      month_to: fMonthTo.value,
+      year_from: fYearFrom.value,
+      year_to: fYearTo.value,
     }
     const vehiclesRequest = vehiclesLoaded.value ? Promise.resolve(null) : api.get('/vehicles')
     const [logsResponse, vehiclesResponse] = await Promise.all([
@@ -202,6 +210,12 @@ const filtered = computed(() => {
     if (fType.value && log.type !== fType.value) return false
     if (fMonth.value && Number((log.date_performed || '').slice(5, 7)) !== Number(fMonth.value)) return false
     if (fYear.value && (log.date_performed || '').slice(0, 4) !== fYear.value) return false
+    const month = Number((log.date_performed || '').slice(5, 7))
+    const year = Number((log.date_performed || '').slice(0, 4))
+    if (fMonthFrom.value && month && month < Number(fMonthFrom.value)) return false
+    if (fMonthTo.value && month && month > Number(fMonthTo.value)) return false
+    if (fYearFrom.value && year && year < Number(fYearFrom.value)) return false
+    if (fYearTo.value && year && year > Number(fYearTo.value)) return false
 
     if (query) {
       const text = [log.vehicle?.plate_number, vehicleModel(log.vehicle), log.description, log.type]
@@ -223,7 +237,7 @@ watch(search, (_, __, onCleanup) => {
   onCleanup(() => clearTimeout(timeout))
 })
 
-watch([fStatus, fVehicle, fType, fMonth, fYear], () => {
+watch([fStatus, fVehicle, fType, fMonth, fYear, fMonthFrom, fMonthTo, fYearFrom, fYearTo], () => {
   page.value = 1
   loadAll()
 })
@@ -438,12 +452,14 @@ function confirmEarlyCompletion() {
       <div class="flex flex-col gap-3">
         <BaseInput v-model="search" type="search" placeholder="Search maintenance..." />
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <BaseSelect v-model="fStatus" :options="statusOptions" placeholder="All status" allow-empty />
           <BaseSelect v-model="fVehicle" :options="vehicleFilterOptions" placeholder="All vehicles" allow-empty />
           <BaseSelect v-model="fType" :options="MAINTENANCE_TYPES" placeholder="All types" allow-empty />
-          <BaseSelect v-model="fMonth" :options="MONTH_OPTIONS" placeholder="All months" allow-empty />
-          <BaseSelect v-model="fYear" :options="YEAR_OPTIONS" placeholder="All years" allow-empty />
+          <BaseSelect v-model="fMonthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
+          <BaseSelect v-model="fMonthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
+          <BaseSelect v-model="fYearFrom" :options="YEAR_OPTIONS" placeholder="Year from" allow-empty />
+          <BaseSelect v-model="fYearTo" :options="YEAR_OPTIONS" placeholder="Year to" allow-empty />
         </div>
       </div>
     </BaseCard>
