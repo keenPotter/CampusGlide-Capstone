@@ -3,6 +3,81 @@
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 
+Artisan::command('backups:create', function (\App\Services\SystemBackupService $backups) {
+    $backup = $backups->create();
+    \Illuminate\Support\Facades\DB::table('audit_logs')->insert([
+        'user_id' => null,
+        'action' => 'CREATE_DATABASE_BACKUP',
+        'target_table' => 'system_backups',
+        'target_id' => $backup['name'],
+        'metadata' => json_encode(['size_bytes' => $backup['size_bytes']], JSON_THROW_ON_ERROR),
+        'ip_address' => null,
+        'created_at' => now(),
+    ]);
+
+    $this->info("Created encrypted database backup {$backup['name']}.");
+})->purpose('Create an encrypted database backup');
+
+Artisan::command('backups:restore {filename} {--force}', function (
+    string $filename,
+    \App\Services\SystemBackupService $backups,
+) {
+    if (! $this->option('force')) {
+        $this->error('Restoring replaces the current database. Re-run with --force after verifying the backup filename.');
+
+        return \Symfony\Component\Console\Command\Command::FAILURE;
+    }
+
+    try {
+        $backups->assertRestorable($filename);
+    } catch (\Throwable $exception) {
+        $this->error($exception->getMessage());
+
+        return \Symfony\Component\Console\Command\Command::FAILURE;
+    }
+
+    $wasInMaintenance = app()->isDownForMaintenance();
+    if (! $wasInMaintenance) {
+        Artisan::call('down');
+    }
+
+    $safetyBackup = null;
+    $restoreCompleted = false;
+
+    try {
+        $safetyBackup = $backups->create($filename);
+        $backups->restore($filename, $safetyBackup);
+        $restoreCompleted = true;
+
+        \Illuminate\Support\Facades\DB::purge(config('database.default'));
+        \Illuminate\Support\Facades\DB::table('audit_logs')->insert([
+            'user_id' => null,
+            'action' => 'RESTORE_DATABASE_BACKUP',
+            'target_table' => 'system_backups',
+            'target_id' => $filename,
+            'metadata' => json_encode(['safety_backup' => $safetyBackup['name']], JSON_THROW_ON_ERROR),
+            'ip_address' => null,
+            'created_at' => now(),
+        ]);
+
+        $this->info("Restored {$filename}. Safety backup saved as {$safetyBackup['name']}.");
+    } catch (\Throwable $exception) {
+        \Illuminate\Support\Facades\Log::critical('Database backup restore command failed.', [
+            'backup' => $filename,
+            'exception' => $exception,
+        ]);
+        $this->error('Restore did not complete. Check the server logs; the application may still be in maintenance mode.');
+
+        return \Symfony\Component\Console\Command\Command::FAILURE;
+    } finally {
+        if (($safetyBackup === null || $restoreCompleted) && ! $wasInMaintenance) {
+            Artisan::call('up');
+        }
+    }
+
+    return \Symfony\Component\Console\Command\Command::SUCCESS;
+})->purpose('Restore a saved database backup while the application is in maintenance mode');
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

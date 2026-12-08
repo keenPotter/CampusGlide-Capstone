@@ -10,7 +10,7 @@ CampusGlide digitizes the request, scheduling, and approval workflow for univers
 
 ## Roles
 
-- **Super Admin** (`super_admin`): system governance, user/role management, and audit-log access. Backup and restore is planned but is not available yet.
+- **Super Admin** (`super_admin`): system governance, user/role management, audit-log access, and database backup management.
 - **Admin** (`administrator`): motorpool approvals, fleet and allocation management, schedules, and printable trip tickets.
 - **Staff** (`staff`): add/edit fleet records, allocate already-approved requests, view schedules, and print trip tickets; cannot approve requests or date changes.
 - **Driver** (`driver`): view only trips assigned to the linked fleet driver profile.
@@ -21,6 +21,14 @@ On an existing installation, bootstrap a Super Admin from an active Admin accoun
 Admin and Super Admin roles cannot be assigned during account creation or ordinary account edits. A Super Admin can transfer either role from User Management after re-entering their password; the outgoing holder is downgraded to Staff or deactivated, and all of their sessions are revoked. Transfer details are retained in Audit Logs.
 
 Run `php artisan migrate` from the backend directory after deploying the role-transfer changes to add the audit metadata schema.
+
+## Database Backup and Restore
+
+- The Super Admin **Backup & Restore** page can create and download encrypted MySQL/MariaDB database backups.
+- A backup also runs daily at 2:00 AM and backups older than 14 days are removed. Configure Laravel's scheduler to run every minute (for local development, use `php artisan schedule:work`; production should use its scheduler/Task Scheduler).
+- Backups are stored under Laravel's private `storage/app/private/system-backups` directory and encrypted with `APP_KEY`. Keep the app key protected and unchanged, and copy important backups off the server.
+- The server needs the MySQL command-line clients. On Windows, the app automatically detects the default XAMPP paths (`C:/xampp/mysql/bin`); otherwise, add `mysqldump` and `mysql` to `PATH` or set `MYSQLDUMP_BINARY` and `MYSQL_BINARY` in `backend/.env`. `SYSTEM_BACKUP_RETENTION_DAYS` and `SYSTEM_BACKUP_TIMEOUT` can also be configured.
+- To restore, run from the backend directory with the exact backup filename: `php artisan backups:restore <backup-filename> --force`. The command enters maintenance mode and creates a safety backup before replacing the database. A failed restore leaves the app in maintenance mode for inspection.
 
 ## Tech Stack
 

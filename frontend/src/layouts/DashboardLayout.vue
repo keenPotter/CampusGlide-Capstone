@@ -89,6 +89,7 @@ const navigation = computed(() => {
       items.push(
         { name: 'Users', to: { name: 'users.index' }, icon: 'users' },
         { name: 'Audit Log', to: { name: 'auditLogs' }, icon: 'shield' },
+        { name: 'Backup & Restore', to: { name: 'systemBackups' }, icon: 'database' },
       )
     }
   }
@@ -107,6 +108,7 @@ const icons = {
   'user-plus': 'M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M16 11h6',
   users: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   shield: 'M12 3 4 6v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6l-8-3zM9 12l2 2 4-4',
+  database: 'M4 5c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 5v14c0 1.1 3.6 2 8 2s8-.9 8-2V5M4 12c0 1.1 3.6 2 8 2s8-.9 8-2',
 }
 
 function isActive(item) {
