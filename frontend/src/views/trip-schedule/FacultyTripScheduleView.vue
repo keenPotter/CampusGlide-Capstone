@@ -28,6 +28,10 @@ const status = ref('')
 const tripType = ref('')
 const month = ref('')
 const year = ref('')
+const monthFrom = ref('')
+const monthTo = ref('')
+const yearFrom = ref('')
+const yearTo = ref('')
 const page = ref(1)
 const tripTypeCounts = ref({ all: 0, inclusive: 0, exclusive: 0 })
 const tripTypeCountsSequence = ref(0)
@@ -70,7 +74,7 @@ watch(search, (_, __, onCleanup) => {
   onCleanup(() => clearTimeout(timeout))
 })
 
-watch([status, month, year], () => {
+watch([status, month, year, monthFrom, monthTo, yearFrom, yearTo], () => {
   page.value = 1
   fetchTrips()
   fetchTripTypeCounts()
@@ -93,6 +97,10 @@ async function fetchTrips() {
         trip_type: tripType.value || undefined,
         month: month.value || undefined,
         year: year.value || undefined,
+        month_from: monthFrom.value || undefined,
+        month_to: monthTo.value || undefined,
+        year_from: yearFrom.value || undefined,
+        year_to: yearTo.value || undefined,
         search: search.value.trim() || undefined,
       },
     })
@@ -111,6 +119,10 @@ async function fetchTripTypeCounts() {
     status: status.value || undefined,
     month: month.value || undefined,
     year: year.value || undefined,
+    month_from: monthFrom.value || undefined,
+    month_to: monthTo.value || undefined,
+    year_from: yearFrom.value || undefined,
+    year_to: yearTo.value || undefined,
     search: search.value.trim() || undefined,
     page: 1,
   }
@@ -207,10 +219,12 @@ async function onTripSaved(message) {
           label="Trip type"
           @update:model-value="tripType = $event"
         />
-        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-3 lg:col-span-4">
+        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-5 lg:col-span-4">
           <BaseSelect v-model="status" :options="statusOptions" placeholder="All statuses" allow-empty />
-          <BaseSelect v-model="month" :options="MONTH_OPTIONS" placeholder="All months" allow-empty />
-          <BaseSelect v-model="year" :options="YEAR_OPTIONS" placeholder="All years" allow-empty />
+          <BaseSelect v-model="monthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
+          <BaseSelect v-model="monthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
+          <BaseSelect v-model="yearFrom" :options="YEAR_OPTIONS" placeholder="Year from" allow-empty />
+          <BaseSelect v-model="yearTo" :options="YEAR_OPTIONS" placeholder="Year to" allow-empty />
         </div>
       </div>
     </BaseCard>

@@ -37,6 +37,10 @@ class VehicleRequestController extends Controller
             'trip_type' => ['nullable', 'in:inclusive,exclusive'],
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:1900,2200'],
+            'month_from' => ['nullable', 'integer', 'between:1,12'],
+            'month_to' => ['nullable', 'integer', 'between:1,12'],
+            'year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'year_to' => ['nullable', 'integer', 'between:1900,2200'],
             'search' => ['nullable', 'string', 'max:255'],
             'per_page' => ['nullable', 'integer', 'between:1,100'],
         ]);
@@ -73,10 +77,20 @@ class VehicleRequestController extends Controller
 
         if ($request->filled('year')) {
             $query->whereYear('trip_date', $request->query('year'));
+        } elseif ($request->filled('year_from')) {
+            $query->whereYear('trip_date', '>=', $request->query('year_from'));
+        }
+        if ($request->filled('year_to') && !$request->filled('year')) {
+            $query->whereYear('trip_date', '<=', $request->query('year_to'));
         }
 
         if ($request->filled('month')) {
             $query->whereMonth('trip_date', $request->query('month'));
+        } elseif ($request->filled('month_from')) {
+            $query->whereMonth('trip_date', '>=', $request->query('month_from'));
+        }
+        if ($request->filled('month_to') && !$request->filled('month')) {
+            $query->whereMonth('trip_date', '<=', $request->query('month_to'));
         }
 
         if ($request->filled('search')) {

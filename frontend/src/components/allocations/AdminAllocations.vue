@@ -70,6 +70,10 @@ const typeFilter = ref('')
 const statusFilter = ref('')
 const monthFilter = ref('') // '' = all months, '01' to '12'
 const yearFilter = ref('') // '' = all years, for example '2026'
+const monthFromFilter = ref('')
+const monthToFilter = ref('')
+const yearFromFilter = ref('')
+const yearToFilter = ref('')
 const page = ref(1)
 
 const modalOpen = ref(false)
@@ -152,6 +156,10 @@ const dateRows = computed(() =>
     const date = String(row.date ?? '')
     if (yearFilter.value && date.slice(0, 4) !== yearFilter.value) return false
     if (monthFilter.value && date.slice(5, 7) !== monthFilter.value) return false
+    if (yearFromFilter.value && date.slice(0, 4) < yearFromFilter.value) return false
+    if (yearToFilter.value && date.slice(0, 4) > yearToFilter.value) return false
+    if (monthFromFilter.value && date.slice(5, 7) < monthFromFilter.value.padStart(2, '0')) return false
+    if (monthToFilter.value && date.slice(5, 7) > monthToFilter.value.padStart(2, '0')) return false
     return true
   }),
 )
@@ -227,7 +235,7 @@ const paginationMeta = computed(() => ({
 }))
 
 // Go back to the first page when the search or filter changes.
-watch([search, typeFilter, statusFilter, monthFilter, yearFilter], () => {
+watch([search, typeFilter, statusFilter, monthFilter, yearFilter, monthFromFilter, monthToFilter, yearFromFilter, yearToFilter], () => {
   page.value = 1
 })
 
@@ -490,18 +498,32 @@ function onResourcesRemoved({ kind, ids }) {
           placeholder="Search allocations..."
         />
         <SegmentedControl v-model="typeFilter" :options="typeOptions" label="Trip type" />
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-5">
           <BaseSelect
-            v-model="monthFilter"
-            label="Month"
-            placeholder="All months"
+            v-model="monthFromFilter"
+            label="Month from"
+            placeholder="Month from"
             allow-empty
             :options="monthOptions"
           />
           <BaseSelect
-            v-model="yearFilter"
-            label="Year"
-            placeholder="All years"
+            v-model="monthToFilter"
+            label="Month to"
+            placeholder="Month to"
+            allow-empty
+            :options="monthOptions"
+          />
+          <BaseSelect
+            v-model="yearFromFilter"
+            label="Year from"
+            placeholder="Year from"
+            allow-empty
+            :options="yearOptions"
+          />
+          <BaseSelect
+            v-model="yearToFilter"
+            label="Year to"
+            placeholder="Year to"
             allow-empty
             :options="yearOptions"
           />
