@@ -33,6 +33,8 @@ class VehicleRequestController extends Controller
     public function index(Request $request)
     {
         $request->validate([
+            'status' => ['nullable', 'in:pending,approved,disapproved,completed'],
+            'trip_type' => ['nullable', 'in:inclusive,exclusive'],
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:1900,2200'],
             'search' => ['nullable', 'string', 'max:255'],
