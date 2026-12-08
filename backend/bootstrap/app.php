@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withSchedule(function (\Illuminate\Console\Scheduling\Schedule $schedule) {
+        $schedule->command('backups:create')->dailyAt('02:00')->withoutOverlapping();
         $schedule->command('users:process-deletions')->daily();
         $schedule->command('trips:complete-finished')->everyMinute()->withoutOverlapping();
     })

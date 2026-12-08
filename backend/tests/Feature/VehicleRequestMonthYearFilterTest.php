@@ -43,4 +43,19 @@ class VehicleRequestMonthYearFilterTest extends TestCase
             ->assertOk()
             ->assertJsonCount(2, 'data');
     }
+
+    public function test_vehicle_request_rejects_invalid_status_and_trip_type_filters(): void
+    {
+        /** @var User $administrator */
+        $administrator = User::factory()->create(['role' => 'administrator']);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/vehicle-requests?status=invalid')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('status');
+
+        $this->getJson('/api/vehicle-requests?trip_type=invalid')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('trip_type');
+    }
 }

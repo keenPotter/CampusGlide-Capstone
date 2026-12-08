@@ -52,6 +52,8 @@ const actionOptions = [
   'UPDATE_FUEL_USAGE_RECORD',
   'CREATE_PREVENTIVE_MAINTENANCE_CHECKLIST',
   'UPDATE_PREVENTIVE_MAINTENANCE_CHECKLIST',
+  'CREATE_DATABASE_BACKUP',
+  'RESTORE_DATABASE_BACKUP',
 ].map((action) => ({
   value: action,
   label: action.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()),
@@ -165,7 +167,7 @@ onMounted(loadLogs)
             <tr v-for="log in logs" :key="log.id" class="align-top">
               <td class="whitespace-nowrap px-3 py-3">{{ formatDateTime(log.created_at) }}</td>
               <td class="px-3 py-3">
-                <p class="font-medium">{{ log.user?.name || 'Unavailable account' }}</p>
+                <p class="font-medium">{{ log.user?.name || (log.user_id === null ? 'System' : 'Unavailable account') }}</p>
                 <p class="mt-0.5 break-all text-xs text-ink-muted">{{ log.user?.email || 'No associated email' }}</p>
               </td>
               <td class="px-3 py-3">

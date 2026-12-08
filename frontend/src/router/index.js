@@ -90,6 +90,12 @@ const routes = [
     meta: { requiresAuth: true, roles: ['super_admin'], showForbidden: true },
   },
   {
+    path: '/system-backups',
+    name: 'systemBackups',
+    component: () => import('@/views/SystemBackupsView.vue'),
+    meta: { requiresAuth: true, roles: ['super_admin'], showForbidden: true },
+  },
+  {
     path: '/forbidden',
     name: 'forbidden',
     component: () => import('@/views/ForbiddenView.vue'),

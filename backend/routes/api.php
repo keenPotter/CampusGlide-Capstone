@@ -14,6 +14,7 @@ use App\Http\Controllers\PreventiveMaintenanceChecklistController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistPrintController;
 use App\Http\Controllers\RescheduleRequestController;
 use App\Http\Controllers\RoleTransferController;
+use App\Http\Controllers\SystemBackupController;
 use App\Http\Controllers\TripController;
 use App\Http\Controllers\TripRequestShareController;
 use App\Http\Controllers\TripViewController;
@@ -37,7 +38,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/allocations/{allocation}', [AllocationController::class, 'show'])
             ->whereNumber('allocation');
     });
-    Route::middleware('role:super_admin,administrator,faculty')->group(function () {
+    Route::middleware('role:super_admin,administrator,staff,faculty')->group(function () {
         Route::get('/vehicle-requests', [VehicleRequestController::class, 'index']);
         Route::get('/vehicle-requests/{vehicleRequest}', [VehicleRequestController::class, 'show'])
             ->whereNumber('vehicleRequest');
@@ -194,6 +195,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // ---------- Super Admin only: accounts and audit history ----------
     Route::middleware('role:super_admin')->group(function () {
+        Route::get('/system-backups', [SystemBackupController::class, 'index']);
+        Route::post('/system-backups', [SystemBackupController::class, 'store']);
+        Route::get('/system-backups/{filename}/download', [SystemBackupController::class, 'download'])
+            ->where('filename', '[A-Za-z0-9_.-]+');
+
         Route::get('/users/role-transfer-options', [RoleTransferController::class, 'options']);
         Route::post('/users/role-transfers', [RoleTransferController::class, 'store']);
         Route::post('/register', [AuthController::class, 'register'])
