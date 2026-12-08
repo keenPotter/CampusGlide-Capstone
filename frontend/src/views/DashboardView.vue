@@ -11,6 +11,7 @@ import {
   fullName,
   requestDisplayStatus,
   ROLE_LABELS,
+  todayIso,
 } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -29,7 +30,9 @@ import VehicleRequestEditModal from '@/components/requests/VehicleRequestEditMod
 const auth = useAuthStore()
 const requests = useVehicleRequestStore()
 const toast = useToast()
-const hasRequestDashboard = computed(() => auth.canApproveRequests || auth.isFaculty)
+const hasRequestDashboard = computed(() =>
+  auth.canApproveRequests || auth.isFaculty || auth.isStaff,
+)
 
 const PAGE_SIZE = 5
 
@@ -44,6 +47,8 @@ const approving = ref(null)
 const disapproving = ref(null)
 const showNewRequest = ref(false)
 const editingRequest = ref(null)
+const driverTrips = ref([])
+const driverCounts = ref({ scheduled: 0, in_progress: 0, completed: 0 })
 
 const requestDetailRows = computed(() => {
   const request = detailRequest.value
@@ -68,6 +73,45 @@ const requestDetailRows = computed(() => {
 
 // The numbers come from the server totals, so they cover every page of requests.
 async function load(searchQuery = search.value) {
+  if (auth.isDriver) {
+    loading.value = true
+    loadError.value = ''
+    try {
+      const [scheduled, inProgress, completed] = await Promise.all(
+        ['scheduled', 'in_progress', 'completed'].map((status) =>
+          api.get('/my-trips', { params: { status, per_page: 100 } }),
+        ),
+      )
+
+      const total = (response) =>
+        Number(response.data?.meta?.total ?? response.data?.data?.length ?? 0)
+      const rows = (response) =>
+        Array.isArray(response.data?.data) ? response.data.data : []
+      const today = todayIso()
+
+      driverCounts.value = {
+        scheduled: total(scheduled),
+        in_progress: total(inProgress),
+        completed: total(completed),
+      }
+      driverTrips.value = [...rows(scheduled), ...rows(inProgress)]
+        .filter((trip) =>
+          (trip.trip_end_date || trip.trip_date || trip.vehicle_request?.trip_end_date || trip.vehicle_request?.trip_date) >= today,
+        )
+        .sort((a, b) =>
+          String(a.trip_date || a.vehicle_request?.trip_date || '').localeCompare(
+            String(b.trip_date || b.vehicle_request?.trip_date || ''),
+          ) || Number(a.id) - Number(b.id),
+        )
+        .slice(0, PAGE_SIZE)
+    } catch (error) {
+      loadError.value = errorMessage(error, 'Unable to load the dashboard.')
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+
   if (!hasRequestDashboard.value) {
     summary.value = { counts: {}, upcoming: [] }
     loading.value = false
@@ -96,6 +140,12 @@ const stats = computed(() => {
     { label: 'Disapproved Requests', value: counts.disapproved ?? 0, tone: 'danger' },
   ]
 })
+
+const driverStats = computed(() => [
+  { label: 'Scheduled Trips', value: driverCounts.value.scheduled, tone: 'secondary' },
+  { label: 'Trips In Progress', value: driverCounts.value.in_progress, tone: 'primary' },
+  { label: 'Completed Trips', value: driverCounts.value.completed, tone: 'primary' },
+])
 
 const tones = {
   primary: 'bg-primary-50 text-primary-700',
@@ -218,6 +268,18 @@ async function onRequestSubmitted() {
       </div>
     </div>
 
+    <div v-if="auth.isDriver" class="responsive-grid">
+      <div v-for="stat in driverStats" :key="stat.label" class="stat-card">
+        <span
+          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
+          :class="tones[stat.tone]"
+        >
+          {{ stat.label }}
+        </span>
+        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
+      </div>
+    </div>
+
     <!-- Upcoming Trips Card -->
     <BaseCard
       v-if="hasRequestDashboard"
@@ -269,7 +331,53 @@ async function onRequestSubmitted() {
 
     </BaseCard>
 
-    <BaseCard v-else title="Motorpool dashboard" subtitle="Quick access to your operational workspace.">
+    <BaseCard
+      v-if="auth.isDriver"
+      title="Upcoming trips"
+      subtitle="Trips currently assigned to you."
+      :padded="false"
+    >
+      <template #actions>
+        <RouterLink
+          :to="{ name: 'myTrips' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          View all
+        </RouterLink>
+      </template>
+
+      <div v-if="loading" class="flex justify-center p-12">
+        <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
+      </div>
+
+      <EmptyState
+        v-else-if="!driverTrips.length"
+        title="No upcoming trips"
+        message="Trips assigned to you will appear here."
+      />
+
+      <ul v-else class="flex flex-col divide-y divide-line">
+        <li v-for="trip in driverTrips" :key="trip.id">
+          <RouterLink
+            :to="{ name: 'myTrips' }"
+            class="flex w-full flex-col gap-2 px-card py-3 text-left transition-colors hover:bg-neutral-50"
+          >
+            <div class="flex w-full flex-wrap items-start justify-between gap-2">
+              <span class="min-w-0 flex-1 break-words text-body font-medium text-ink">
+                {{ trip.destination }}
+              </span>
+              <StatusBadge :status="trip.trip_status" class="shrink-0" />
+            </div>
+            <span class="text-small text-ink-muted">
+              {{ formatDate(trip.trip_date) }}<template v-if="trip.departure_time"> · {{ formatTime(trip.departure_time) }}</template>
+            </span>
+            <span class="text-small text-ink-muted">{{ trip.purpose || '—' }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </BaseCard>
+
+    <BaseCard v-else-if="!hasRequestDashboard && !auth.isDriver" title="Motorpool dashboard" subtitle="Quick access to your operational workspace.">
       <div class="flex flex-wrap gap-3">
         <RouterLink
           :to="{ name: auth.isDriver ? 'myTrips' : 'allocations' }"

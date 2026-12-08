@@ -4,7 +4,7 @@ import nvsuLogo from '@/assets/nvsu-logo.png'
 import nvsuBuilding from '@/assets/nvsu-building.jpg'
 
 const messages = [
-  { title: 'Smarter Fleet Management', text: 'Manage campus transportation in one organized place.' },
+  { title: 'Smarter Trip Scheduling', text: 'Coordinate campus trips, vehicles, and drivers in one organized place.' },
   { title: 'Organized Trip Scheduling', text: 'Keep approved trips, schedules, drivers, and vehicles coordinated.' },
   { title: 'Reliable Campus Transportation', text: 'Help administrators and faculty coordinate transportation needs.' },
 ]
@@ -35,7 +35,7 @@ onUnmounted(() => window.clearInterval(intervalId))
           <div>
             <p class="text-xs font-semibold uppercase tracking-[0.16em] text-white/80">Nueva Vizcaya State University</p>
             <p class="mt-1 text-xl font-bold">CampusGlide</p>
-            <p class="text-sm text-white/80">Fleet Management System</p>
+            <p class="text-sm text-white/80">Campus Trip Scheduling System</p>
           </div>
         </div>
 
