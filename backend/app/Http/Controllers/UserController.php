@@ -70,11 +70,11 @@ class UserController extends Controller
         }
 
         $data = $request->validate([
-            'first_name' => ['required', 'string', 'max:100'],
-            'last_name' => ['required', 'string', 'max:100'],
+            'first_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
+            'last_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'position' => ['nullable', 'string', 'max:255'],
-            'phone_number' => ['nullable', 'string', 'max:20'],
+            'phone_number' => ['nullable', 'string', 'max:20', 'regex:/^(?=(?:[^0-9]*[0-9]){7})[0-9+(). -]{7,20}$/'],
             'role' => ['required', Rule::in($editableRoles)],
             'driver_id' => [
                 Rule::requiredIf(fn () => $request->input('role') === User::ROLE_DRIVER),

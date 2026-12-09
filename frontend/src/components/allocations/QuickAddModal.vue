@@ -95,11 +95,23 @@ async function save() {
     @close="emit('close')"
   >
     <div v-if="kind === 'driver'" class="flex flex-col gap-4">
-      <BaseInput v-model="form.name" label="Full name" :error="errors.name" required />
+      <BaseInput
+        v-model="form.name"
+        label="Full name"
+        input-filter="name"
+        pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+        title="Use letters, spaces, apostrophes, periods, or hyphens."
+        :error="errors.name"
+        required
+      />
       <BaseInput
         v-model="form.contact_number"
         label="Contact number"
         type="tel"
+        input-mode="numeric"
+        input-filter="digits"
+        pattern="09[0-9]{9}"
+        title="Enter an 11-digit mobile number starting with 09."
         placeholder="09XXXXXXXXX"
         max-length="11"
         :error="errors.contact_number"
@@ -140,6 +152,7 @@ async function save() {
         type="number"
         min="1"
         max="100"
+        step="1"
         :error="errors.capacity"
         required
       />

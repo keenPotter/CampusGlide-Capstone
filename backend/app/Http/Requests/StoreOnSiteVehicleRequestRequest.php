@@ -19,9 +19,9 @@ class StoreOnSiteVehicleRequestRequest extends FormRequest
         }
 
         return [
-            'requester_name' => ['required', 'string', 'max:255'],
+            'requester_name' => ['required', 'string', 'max:255', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             'requester_department' => ['required', 'string', 'max:255'],
-            'requester_contact' => ['required', 'string', 'max:50'],
+            'requester_contact' => ['required', 'string', 'max:20', 'regex:/^(?=(?:[^0-9]*[0-9]){7})[0-9+(). -]{7,20}$/'],
             'destination' => ['required', 'string', 'max:255'],
             'purpose' => ['required', 'string', 'max:255'],
             'trip_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],

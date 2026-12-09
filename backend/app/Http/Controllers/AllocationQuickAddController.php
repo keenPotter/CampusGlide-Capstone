@@ -34,7 +34,7 @@ class AllocationQuickAddController extends Controller
     public function storeDriver(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
+            'name' => ['required', 'string', 'max:120', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             // Column length is 20 in the drivers table.
             'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
             'license_number' => ['required', 'string', 'max:50', 'unique:drivers,license_number'],
@@ -68,8 +68,8 @@ class AllocationQuickAddController extends Controller
         $this->abortIfArchived($driver->is_active === false, 'driver');
 
         $validated = $request->validate([
-            'first_name' => ['required', 'string', 'max:100'],
-            'last_name' => ['required', 'string', 'max:100'],
+            'first_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
+            'last_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
             'license_number' => [
                 'required', 'string', 'max:50',

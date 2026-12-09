@@ -50,6 +50,20 @@ class OnSiteVehicleRequestTest extends TestCase
             ->assertJsonPath('data.0.requester_name', 'Jordan Lee');
     }
 
+    public function test_on_site_request_rejects_numbers_in_names_and_letters_in_contact_numbers(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'requester_name' => 'Jordan2 Lee',
+                'requester_contact' => '09ABC456789',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['requester_name', 'requester_contact']);
+    }
+
     public function test_on_site_request_allows_return_time_before_departure_on_a_later_date(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);

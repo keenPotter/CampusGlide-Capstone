@@ -162,6 +162,37 @@ class AdministratorGovernanceTest extends TestCase
         $this->assertTrue($administrator->fresh()->is_active);
     }
 
+    public function test_user_registration_rejects_digits_in_names_and_letters_in_phone_numbers(): void
+    {
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->postJson('/api/register', [
+                ...$this->registrationData('invalid.name@example.test'),
+                'first_name' => 'Test3',
+                'phone_number' => '0917ABC1234',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['first_name', 'phone_number']);
+    }
+
+    public function test_user_updates_reject_digits_in_names_and_letters_in_phone_numbers(): void
+    {
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        $staff = User::factory()->create(['role' => User::ROLE_STAFF]);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->putJson("/api/users/{$staff->id}", [
+                'first_name' => 'Jordan2',
+                'last_name' => $staff->last_name,
+                'email' => $staff->email,
+                'phone_number' => '0917ABC1234',
+                'role' => User::ROLE_STAFF,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['first_name', 'phone_number']);
+    }
+
     public function test_deactivation_revokes_tokens_but_retains_user_row(): void
     {
         $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);

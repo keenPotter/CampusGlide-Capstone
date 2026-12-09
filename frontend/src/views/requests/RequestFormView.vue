@@ -238,6 +238,7 @@ async function save() {
             label="Number of passengers"
             type="number"
             min="1"
+            step="1"
             :error="errors.number_of_passengers"
             required
           />
