@@ -43,17 +43,17 @@ class AllocationResource extends JsonResource
                 'number_of_passengers' => $vehicleRequest?->number_of_passengers,
             ],
             'vehicle' => [
-                'id' => $this->vehicle?->id,
-                'plate_number' => $this->vehicle?->plate_number,
-                'vehicle_model' => $this->vehicle?->vehicle_model,
-                'capacity' => $this->vehicle?->capacity,
+                'id' => $trip?->vehicle?->id,
+                'plate_number' => $trip?->vehicle?->plate_number,
+                'vehicle_model' => $trip?->vehicle?->vehicle_model,
+                'capacity' => $trip?->vehicle?->capacity,
             ],
-            // Allocations reference the fleet driver profile; login accounts are separate.
+            // Trips reference fleet driver profiles; login accounts are separate.
             'driver' => [
-                'id' => $this->driver?->id,
-                'name' => $this->driver?->full_name,
-                'contact_number' => $this->driver?->contact_number,
-                'license_number' => $this->driver?->license_number,
+                'id' => $trip?->driver?->id,
+                'name' => $trip?->driver?->full_name,
+                'contact_number' => $trip?->driver?->contact_number,
+                'license_number' => $trip?->driver?->license_number,
             ],
             'allocated_by' => $this->allocatedBy?->full_name,
             'allocation_date' => $this->allocation_date,

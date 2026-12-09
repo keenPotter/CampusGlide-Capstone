@@ -87,7 +87,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/admins', [TripRequestShareController::class, 'admins']);
         Route::get('/trip-request-shares', [TripRequestShareController::class, 'index']);
         Route::post('/trip-request-shares', [TripRequestShareController::class, 'store'])
-            ->middleware('audit:SEND_TRIP_REQUEST,trip_request_shares');
+            ->middleware('audit:SEND_TRIP_REQUEST,shares');
         Route::delete('/trip-request-shares/{share}', [TripRequestShareController::class, 'destroy'])
             ->whereNumber('share');
     });

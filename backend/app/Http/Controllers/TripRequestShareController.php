@@ -18,8 +18,8 @@ class TripRequestShareController extends Controller
 {
     private const WITH = [
         'allocation.trip.vehicleRequest.requester',
-        'allocation.vehicle',
-        'allocation.driver',
+        'allocation.trip.vehicle',
+        'allocation.trip.driver',
         'allocation.allocatedBy',
         'sender',
         'recipient',

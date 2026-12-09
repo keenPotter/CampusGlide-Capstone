@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Allocation;
 use App\Models\Driver;
 use App\Models\FuelUsageRecord;
 use App\Models\PostTravelReport;
@@ -23,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  * Add, edit and remove drivers and vehicles from the allocation page.
  * Administrators and staff (route middleware).
  *
- * Removing: a driver or vehicle with any history (trips, allocations, reports, maintenance)
+ * Removing: a driver or vehicle with any history (trips, reports, maintenance)
  * is archived (is_active = false) so the old records keep it. One without history is deleted.
  * A driver or vehicle on a scheduled or ongoing trip cannot be removed.
  */
@@ -111,7 +110,6 @@ class AllocationQuickAddController extends Controller
 
             foreach ($drivers as $driver) {
                 $hasHistory = Trip::where('driver_id', $driver->id)->exists()
-                    || Allocation::where('driver_id', $driver->id)->exists()
                     || User::where('driver_id', $driver->id)->exists();
 
                 if ($hasHistory) {
@@ -208,7 +206,6 @@ class AllocationQuickAddController extends Controller
             foreach ($vehicles as $vehicle) {
                 // Maintenance logs count as history, so deleting never cascades them away.
                 $hasHistory = Trip::where('vehicle_id', $vehicle->id)->exists()
-                    || Allocation::where('vehicle_id', $vehicle->id)->exists()
                     || VehicleMaintenance::where('vehicle_id', $vehicle->id)->exists()
                     || PostTravelReport::where('vehicle_id', $vehicle->id)->exists()
                     || FuelUsageRecord::where('vehicle_id', $vehicle->id)->exists()

@@ -23,8 +23,8 @@ class AllocationController extends Controller
 {
     private const WITH = [
         'trip.vehicleRequest.requester',
-        'vehicle',
-        'driver',
+        'trip.vehicle',
+        'trip.driver',
         'allocatedBy',
     ];
 
@@ -70,11 +70,11 @@ class AllocationController extends Controller
                         $tripQuery->where('destination', 'like', $pattern)
                             ->orWhere('purpose', 'like', $pattern);
                     })
-                    ->orWhereHas('vehicle', function ($vehicleQuery) use ($pattern) {
+                    ->orWhereHas('trip.vehicle', function ($vehicleQuery) use ($pattern) {
                         $vehicleQuery->where('vehicle_model', 'like', $pattern)
                             ->orWhere('plate_number', 'like', $pattern);
                     })
-                    ->orWhereHas('driver', function ($driverQuery) use ($pattern) {
+                    ->orWhereHas('trip.driver', function ($driverQuery) use ($pattern) {
                         $driverQuery->where('first_name', 'like', $pattern)
                             ->orWhere('last_name', 'like', $pattern)
                             ->orWhere('contact_number', 'like', $pattern);
@@ -253,8 +253,8 @@ class AllocationController extends Controller
 
         $trip = $allocation->trip;
 
-        $vehicle = $request->filled('vehicle_id') ? Vehicle::findOrFail($request->vehicle_id) : $allocation->vehicle;
-        $driver = $request->filled('driver_id') ? Driver::findOrFail($request->driver_id) : $allocation->driver;
+        $vehicle = $request->filled('vehicle_id') ? Vehicle::findOrFail($request->vehicle_id) : $trip->vehicle;
+        $driver = $request->filled('driver_id') ? Driver::findOrFail($request->driver_id) : $trip->driver;
 
         $vehicleChanged = (int) $vehicle->id !== (int) $trip->vehicle_id;
         $driverChanged = (int) $driver->id !== (int) $trip->driver_id;
@@ -318,8 +318,6 @@ class AllocationController extends Controller
             ]);
 
             $allocation->update([
-                'vehicle_id' => $vehicle->id,
-                'driver_id' => $driver->id,
                 'notes' => $request->input('notes', $allocation->notes),
             ]);
 

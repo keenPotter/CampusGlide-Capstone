@@ -120,8 +120,6 @@ class DriverAccountAllocationTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $superAdmin->id,
             'allocation_date' => now(),
         ]);

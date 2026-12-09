@@ -262,7 +262,8 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'recipient_id' => $superAdmin->id,
         ])->assertCreated();
 
-        $this->assertDatabaseHas('trip_request_shares', [
+        $this->assertDatabaseHas('shares', [
+            'share_type' => 'trip_request',
             'allocation_id' => $allocation->id,
             'sender_id' => $staff->id,
             'recipient_id' => $administrator->id,
@@ -314,7 +315,8 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->assertJsonCount(3, 'data')
             ->assertJsonPath('meta.total', 3);
 
-        $this->assertDatabaseMissing('trip_request_shares', [
+        $this->assertDatabaseMissing('shares', [
+            'share_type' => 'trip_request',
             'id' => $shareId,
             'dismissed_at' => null,
         ]);
@@ -354,8 +356,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);

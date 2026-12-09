@@ -65,8 +65,6 @@ class AllocationService
 
             $allocation = Allocation::create([
                 'trip_id' => $trip->id,
-                'vehicle_id' => $vehicle->id,
-                'driver_id' => $driver->id,
                 'allocated_by' => $allocatedBy,
                 'allocation_date' => now(),
                 'notes' => $notes,

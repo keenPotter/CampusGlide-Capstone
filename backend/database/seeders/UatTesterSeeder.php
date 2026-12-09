@@ -214,8 +214,6 @@ class UatTesterSeeder extends Seeder
         DB::table('allocations')->insert([
             'id' => $id,
             'trip_id' => $id,
-            'vehicle_id' => $vehicle,
-            'driver_id' => $driver,
             'allocated_by' => $approver,
             'allocation_date' => $decided,
             'notes' => null,

@@ -157,9 +157,12 @@ class OnSiteVehicleRequestTest extends TestCase
         ]);
         $this->assertDatabaseHas('allocations', [
             'trip_id' => $trip->id,
+            'allocated_by' => $administrator->id,
+        ]);
+        $this->assertDatabaseHas('trips', [
+            'id' => $trip->id,
             'vehicle_id' => $vehicle->id,
             'driver_id' => $driver->id,
-            'allocated_by' => $administrator->id,
         ]);
         $this->assertDatabaseHas('vehicles', [
             'id' => $vehicle->id,

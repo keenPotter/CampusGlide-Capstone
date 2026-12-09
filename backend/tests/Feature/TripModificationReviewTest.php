@@ -65,8 +65,6 @@ class TripModificationReviewTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);
@@ -149,8 +147,6 @@ class TripModificationReviewTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $oldVehicle->id,
-            'driver_id' => $oldDriver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);
@@ -217,8 +213,8 @@ class TripModificationReviewTest extends TestCase
         $this->assertSame(5, $vehicleRequest->number_of_passengers);
         $this->assertSame('exclusive', $vehicleRequest->trip_type);
         $this->assertSame('Marife Aliaga and 4 faculty members', $vehicleRequest->passengers);
-        $this->assertSame($newVehicle->id, $allocation->vehicle_id);
-        $this->assertSame($newDriver->id, $allocation->driver_id);
+        $this->assertSame($newVehicle->id, $trip->fresh()->vehicle_id);
+        $this->assertSame($newDriver->id, $trip->fresh()->driver_id);
         $this->assertSame('available', $oldVehicle->status);
         $this->assertSame('in_use', $newVehicle->status);
         $this->assertTrue($oldDriver->is_available);

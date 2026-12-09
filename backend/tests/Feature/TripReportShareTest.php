@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TripReportShareTest extends TestCase
@@ -125,14 +126,42 @@ class TripReportShareTest extends TestCase
             ->assertOk()
             ->assertJsonCount(0, 'data');
 
-        $this->assertDatabaseHas('trip_report_shares', [
+        $this->assertDatabaseHas('shares', [
+            'share_type' => 'trip_report',
             'id' => $shareId,
             'recipient_id' => $recipient->id,
         ]);
-        $this->assertDatabaseMissing('trip_report_shares', [
+        $this->assertDatabaseMissing('shares', [
             'id' => $shareId,
             'dismissed_at' => null,
         ]);
+    }
+
+    public function test_share_inboxes_only_return_their_own_share_type(): void
+    {
+        $sender = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
+        $recipient = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+
+        $this->actingAs($sender, 'sanctum')
+            ->postJson('/api/trip-report-shares', [
+                'recipient_id' => $recipient->id,
+                'filters' => [],
+            ])
+            ->assertCreated();
+
+        DB::table('shares')->insert([
+            'share_type' => 'trip_request',
+            'sender_id' => $sender->id,
+            'recipient_id' => $recipient->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($recipient, 'sanctum')
+            ->getJson('/api/trip-report-shares')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 1);
     }
 
     public function test_shared_reports_are_paginated_three_per_page(): void

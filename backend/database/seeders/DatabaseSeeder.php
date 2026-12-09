@@ -30,7 +30,7 @@ class DatabaseSeeder extends Seeder
         'trips',
         'allocations',
         'reschedule_requests',
-        'trip_request_shares',
+        'shares',
         'vehicle_maintenance',
         'post_travel_reports',
         'fuel_usage_records',

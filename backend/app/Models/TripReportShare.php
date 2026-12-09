@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
-
-class TripReportShare extends Model
+class TripReportShare extends Share
 {
+    public const TYPE = 'trip_report';
+
     protected $fillable = [
         'sender_id',
         'recipient_id',
