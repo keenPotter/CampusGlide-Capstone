@@ -30,6 +30,10 @@ use Illuminate\Support\Facades\Route;
 // Login is the only route that can be used without a token.
 // Login attempts are limited per email/IP pair and per IP.
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::get('/system-backups/restores/{restoreId}/status', [SystemBackupController::class, 'restoreStatus'])
+    ->whereUuid('restoreId')
+    ->middleware('signed:relative')
+    ->name('system-backups.restore-status');
 
 // ---------- Authenticated (every route below needs a valid token) ----------
 Route::middleware('auth:sanctum')->group(function () {
@@ -212,6 +216,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/system-backups', [SystemBackupController::class, 'index']);
         Route::post('/system-backups', [SystemBackupController::class, 'store']);
         Route::get('/system-backups/{filename}/download', [SystemBackupController::class, 'download'])
+            ->where('filename', '[A-Za-z0-9_.-]+');
+        Route::post('/system-backups/{filename}/restore', [SystemBackupController::class, 'restore'])
             ->where('filename', '[A-Za-z0-9_.-]+');
 
         Route::get('/users/role-transfer-options', [RoleTransferController::class, 'options']);

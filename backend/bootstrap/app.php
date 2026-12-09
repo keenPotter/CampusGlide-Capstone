@@ -18,6 +18,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('trips:complete-finished')->everyMinute()->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->preventRequestsDuringMaintenance([
+            'api/system-backups/restores/*/status',
+        ]);
+
         $middleware->redirectGuestsTo(function (Request $request) {
             return $request->is('api/*') ? null : '/login';
         });
