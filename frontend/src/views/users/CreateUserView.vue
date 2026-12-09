@@ -85,6 +85,9 @@ async function submit() {
           <BaseInput
             v-model="form.first_name"
             label="First name"
+            input-filter="name"
+            pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+            title="Use letters, spaces, apostrophes, periods, or hyphens."
             placeholder="Juan"
             :error="errors.first_name"
             required
@@ -93,6 +96,9 @@ async function submit() {
           <BaseInput
             v-model="form.last_name"
             label="Last name"
+            input-filter="name"
+            pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+            title="Use letters, spaces, apostrophes, periods, or hyphens."
             placeholder="Dela Cruz"
             :error="errors.last_name"
             required
@@ -121,7 +127,12 @@ async function submit() {
             v-model="form.phone_number"
             label="Phone number"
             type="tel"
+            input-mode="tel"
+            input-filter="phone"
+            pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+            title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
             placeholder="0917-123-4567"
+            max-length="20"
             :error="errors.phone_number"
           />
 

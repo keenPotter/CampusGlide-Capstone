@@ -345,8 +345,24 @@ onMounted(() => {
       @close="!saving && cancelEdit()"
     >
       <form v-if="editingUser && editForm" class="grid gap-4 sm:grid-cols-2" @submit.prevent="saveEdit">
-        <BaseInput v-model="editForm.first_name" label="First name" :error="editErrors.first_name" required />
-        <BaseInput v-model="editForm.last_name" label="Last name" :error="editErrors.last_name" required />
+        <BaseInput
+          v-model="editForm.first_name"
+          label="First name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="editErrors.first_name"
+          required
+        />
+        <BaseInput
+          v-model="editForm.last_name"
+          label="Last name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="editErrors.last_name"
+          required
+        />
         <div class="sm:col-span-2">
           <BaseInput v-model="editForm.email" label="Email" type="email" :error="editErrors.email" required />
         </div>
@@ -372,7 +388,17 @@ onMounted(() => {
           />
         </div>
         <BaseInput v-model="editForm.position" label="Position / designation" :error="editErrors.position" />
-        <BaseInput v-model="editForm.phone_number" label="Phone number" :error="editErrors.phone_number" />
+        <BaseInput
+          v-model="editForm.phone_number"
+          label="Phone number"
+          type="tel"
+          input-mode="tel"
+          input-filter="phone"
+          pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+          title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
+          max-length="20"
+          :error="editErrors.phone_number"
+        />
         <div class="sm:col-span-2">
           <BaseInput
             v-model="editForm.password"
@@ -470,11 +496,37 @@ onMounted(() => {
 
     <BaseModal :open="showCreate" title="Create user account" subtitle="Add a Staff, Driver, or Faculty / Requester account" @close="showCreate = false">
       <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="createUser">
-        <BaseInput v-model="createForm.first_name" label="First name" :error="createErrors.first_name" required />
-        <BaseInput v-model="createForm.last_name" label="Last name" :error="createErrors.last_name" required />
+        <BaseInput
+          v-model="createForm.first_name"
+          label="First name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="createErrors.first_name"
+          required
+        />
+        <BaseInput
+          v-model="createForm.last_name"
+          label="Last name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="createErrors.last_name"
+          required
+        />
         <div class="sm:col-span-2"><BaseInput v-model="createForm.email" label="Email" type="email" :error="createErrors.email" required /></div>
         <BaseInput v-model="createForm.position" label="Position / designation" :error="createErrors.position" />
-        <BaseInput v-model="createForm.phone_number" label="Phone number" type="tel" :error="createErrors.phone_number" />
+        <BaseInput
+          v-model="createForm.phone_number"
+          label="Phone number"
+          type="tel"
+          input-mode="tel"
+          input-filter="phone"
+          pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+          title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
+          max-length="20"
+          :error="createErrors.phone_number"
+        />
         <BaseSelect v-model="createForm.role" label="Role" :options="createRoleOptions" :error="createErrors.role" required />
         <div v-if="createForm.role === 'driver'" class="sm:col-span-2">
           <BaseSelect

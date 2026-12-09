@@ -1,10 +1,11 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import api, { errorMessage } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
 import LoadError from '@/components/ui/LoadError.vue'
 import RefreshButton from '@/components/ui/RefreshButton.vue'
 
@@ -14,6 +15,11 @@ const loading = ref(true)
 const creating = ref(false)
 const downloading = ref('')
 const loadError = ref('')
+const restoreTarget = ref(null)
+const restoreConfirmation = ref('')
+const restoreJob = ref(null)
+
+const restoreActive = computed(() => restoreJob.value?.state === 'running')
 
 async function loadBackups() {
   loading.value = true
@@ -40,6 +46,62 @@ async function createBackup() {
     toast.error(errorMessage(error, 'Unable to create a database backup.'))
   } finally {
     creating.value = false
+  }
+}
+
+function openRestore(backup) {
+  restoreTarget.value = backup
+  restoreConfirmation.value = ''
+}
+
+function canRestoreInWeb(backup) {
+  return backup.name.toLowerCase().endsWith('.backup.gz.enc')
+}
+
+function closeRestore() {
+  restoreTarget.value = null
+  restoreConfirmation.value = ''
+}
+
+async function submitRestore() {
+  if (!restoreTarget.value || restoreConfirmation.value !== 'RESTORE') return
+
+  const backup = restoreTarget.value
+  const confirmation = restoreConfirmation.value
+  restoreJob.value = {
+    backup: backup.name,
+    state: 'running',
+    message: 'Restore is running. Keep this page open until it finishes.',
+  }
+  restoreTarget.value = null
+  restoreConfirmation.value = ''
+
+  try {
+    const response = await api.post(
+      `/system-backups/${encodeURIComponent(backup.name)}/restore`,
+      { confirmation },
+      { timeout: 0 },
+    )
+    restoreJob.value = response.data?.data
+
+    if (restoreJob.value.state === 'completed') {
+      toast.success('Database restore completed.')
+    } else if (restoreJob.value.state === 'completed_with_warnings') {
+      toast.success('Restore completed with warnings. See the status details below.')
+    } else {
+      toast.error(restoreJob.value.message || 'Database restore failed.')
+    }
+
+    if (['completed', 'completed_with_warnings'].includes(restoreJob.value.state)) {
+      await loadBackups()
+    }
+  } catch (error) {
+    restoreJob.value = error.response?.data?.data ?? {
+      backup: backup.name,
+      state: 'failed',
+      message: errorMessage(error, 'Restore failed. Check the server logs and database status.'),
+    }
+    toast.error(restoreJob.value.message)
   }
 }
 
@@ -83,7 +145,7 @@ onMounted(loadBackups)
       </div>
       <div class="page-actions">
         <RefreshButton :loading="loading" label="Refresh backups" @click="loadBackups" />
-        <BaseButton size="sm" :loading="creating" @click="createBackup">Create backup</BaseButton>
+        <BaseButton size="sm" :loading="creating" :disabled="restoreActive" @click="createBackup">Create backup</BaseButton>
       </div>
     </div>
 
@@ -96,7 +158,7 @@ onMounted(loadBackups)
         No backups are available yet. Create one now or wait for the next scheduled backup.
       </div>
       <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[640px] text-left text-small">
+        <table class="w-full min-w-[760px] text-left text-small">
           <thead class="border-b border-line text-xs uppercase tracking-wide text-ink-muted">
             <tr>
               <th scope="col" class="px-3 py-3">Created</th>
@@ -110,16 +172,28 @@ onMounted(loadBackups)
               <td class="whitespace-nowrap px-3 py-3">{{ formatDateTime(backup.created_at) }}</td>
               <td class="break-all px-3 py-3 font-mono text-xs">{{ backup.name }}</td>
               <td class="whitespace-nowrap px-3 py-3">{{ formatSize(backup.size_bytes) }}</td>
-              <td class="px-3 py-3 text-right">
-                <BaseButton
-                  size="sm"
-                  variant="outline"
-                  :loading="downloading === backup.name"
-                  :disabled="Boolean(downloading)"
-                  @click="downloadBackup(backup)"
-                >
-                  Download
-                </BaseButton>
+              <td class="px-3 py-3">
+                <div class="flex flex-wrap justify-end gap-2">
+                  <BaseButton
+                    size="sm"
+                    variant="outline"
+                    :loading="downloading === backup.name"
+                    :disabled="Boolean(downloading) || restoreActive"
+                    @click="downloadBackup(backup)"
+                  >
+                    Download
+                  </BaseButton>
+                  <BaseButton
+                    v-if="canRestoreInWeb(backup)"
+                    size="sm"
+                    variant="danger"
+                    :disabled="restoreActive || Boolean(downloading)"
+                    @click="openRestore(backup)"
+                  >
+                    Restore
+                  </BaseButton>
+                  <span v-else class="text-xs text-ink-muted">CLI restore</span>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -127,22 +201,58 @@ onMounted(loadBackups)
       </div>
     </BaseCard>
 
+    <BaseCard v-if="restoreJob" title="Restore status">
+      <div class="space-y-2 text-small" role="status" aria-live="polite">
+        <p class="font-medium text-ink">{{ restoreJob.message || 'Checking restore status…' }}</p>
+        <p class="break-all text-ink-muted">Backup: <code class="font-mono">{{ restoreJob.backup || restoreTarget?.name }}</code></p>
+        <p v-if="restoreJob.safety_backup" class="break-all text-ink-muted">
+          Safety backup: <code class="font-mono">{{ restoreJob.safety_backup }}</code>
+        </p>
+        <p v-if="restoreJob.status_error" class="text-amber-700">{{ restoreJob.status_error }}</p>
+      </div>
+    </BaseCard>
+
     <BaseCard title="Restore a backup">
       <div class="space-y-3 text-small text-ink-muted">
         <p>
-          Restoring replaces the current database, so it is only available from the server command line.
-          The restore command automatically enters maintenance mode and first saves a safety backup.
+          Select Restore beside a backup to run it immediately in this request. The application enters
+          maintenance mode during the restore and automatically creates a safety backup first. Keep this
+          page open until the restore finishes.
         </p>
-        <p>
-          In the backend directory, run
-          <code class="break-all rounded bg-neutral-100 px-1.5 py-1 font-mono text-ink">
-            php artisan backups:restore &lt;backup-filename&gt; --force
-          </code>
-          using the exact filename shown above. If a restore fails, inspect the server logs and keep the
-          application in maintenance mode until the database has been checked.
-        </p>
+        <p>Restoring replaces the configured database. No queue worker is required, but large restores may exceed web-server or proxy request timeouts.</p>
         <p>Keep a downloaded copy somewhere separate from the server. The backup is encrypted with the app key; preserve the same <code class="font-mono">APP_KEY</code> for restoration.</p>
       </div>
     </BaseCard>
+
+    <BaseModal
+      :open="Boolean(restoreTarget)"
+      title="Restore database backup?"
+      subtitle="This replaces the configured database."
+      @close="closeRestore"
+    >
+      <div class="space-y-3 text-small text-ink">
+        <p class="break-all">Selected backup: <code class="font-mono">{{ restoreTarget?.name }}</code></p>
+        <p>The server will create a safety backup, then replace the database. The application may be unavailable until the restore finishes.</p>
+        <label for="restore-confirmation" class="field-label block font-medium">Type RESTORE to confirm</label>
+        <input
+          id="restore-confirmation"
+          v-model="restoreConfirmation"
+          type="text"
+          autocomplete="off"
+          class="h-control w-full rounded-card border border-line px-3 text-body"
+          @keydown.enter.prevent="submitRestore"
+        />
+      </div>
+      <template #footer>
+        <BaseButton variant="outline" @click="closeRestore">Cancel</BaseButton>
+        <BaseButton
+          variant="danger"
+          :disabled="restoreConfirmation !== 'RESTORE'"
+          @click="submitRestore"
+        >
+          Start restore
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>

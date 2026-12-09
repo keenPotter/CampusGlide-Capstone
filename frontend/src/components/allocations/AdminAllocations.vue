@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useAllocations } from '@/composables/useAllocations'
 import { useToast } from '@/composables/useToast'
 import { useNotificationStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
-import { formatDate, requestDisplayStatus, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
+import api, { errorMessage } from '@/lib/api'
+import { formatDate, formatDateTime, requestDisplayStatus, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import {
   allocationStatusLabel,
   canPrint,
@@ -24,10 +25,12 @@ import LoadError from '@/components/ui/LoadError.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
+import ConfirmInboxRemovalModal from '@/components/ui/ConfirmInboxRemovalModal.vue'
 import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
 import AllocationModal from '@/components/allocations/AllocationModal.vue'
 import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.vue'
+import VehicleHistoryModal from '@/components/allocations/VehicleHistoryModal.vue'
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
 import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
@@ -79,9 +82,21 @@ const page = ref(1)
 const modalOpen = ref(false)
 const editing = ref(null)
 const viewTarget = ref(null)
+const historyVehicle = ref(null)
 const printTarget = ref(null)
 const printNotice = ref('')
 const assigningRequest = ref(null)
+const sharedRequests = ref([])
+const sharedRequestsMeta = ref({ current_page: 1, last_page: 1, total: 0 })
+const sharedRequestsLoading = ref(false)
+const sharedRequestsError = ref('')
+const sharedRequestsActionError = ref('')
+const sharedRequestToRemove = ref(null)
+const removingSharedRequestId = ref(null)
+const sharedRequestRemovalLabel = computed(() => {
+  const destination = sharedRequestToRemove.value?.allocation?.trip?.destination
+  return destination ? `trip request to ${destination}` : 'this trip request'
+})
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
@@ -246,9 +261,60 @@ watch(pageCount, (count) => {
 
 /* ================= ACTIONS ================= */
 
+async function loadSharedRequests(requestedPage = sharedRequestsMeta.value.current_page) {
+  if (!auth.canApproveRequests) return
+
+  sharedRequestsLoading.value = true
+  sharedRequestsError.value = ''
+
+  try {
+    const response = await api.get('/trip-request-shares', {
+      params: { page: requestedPage },
+    })
+    sharedRequests.value = response.data?.data ?? []
+    sharedRequestsMeta.value = response.data?.meta ?? sharedRequestsMeta.value
+  } catch (error) {
+    sharedRequestsError.value = errorMessage(error, 'Unable to load trip requests shared with you.')
+  } finally {
+    sharedRequestsLoading.value = false
+  }
+}
+
+function changeSharedRequestsPage(nextPage) {
+  loadSharedRequests(nextPage)
+}
+
+function requestSharedRequestRemoval(share) {
+  sharedRequestToRemove.value = share
+  sharedRequestsActionError.value = ''
+}
+
+async function confirmSharedRequestRemoval() {
+  const share = sharedRequestToRemove.value
+  if (!share || removingSharedRequestId.value !== null) return
+
+  removingSharedRequestId.value = share.id
+  sharedRequestsActionError.value = ''
+
+  try {
+    await api.delete(`/trip-request-shares/${share.id}`)
+    sharedRequestToRemove.value = null
+    const currentPage = sharedRequestsMeta.value.current_page
+    const nextPage =
+      sharedRequests.value.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage
+    await loadSharedRequests(nextPage)
+  } catch (error) {
+    sharedRequestsActionError.value = errorMessage(error, 'Unable to remove the shared trip request.')
+  } finally {
+    removingSharedRequestId.value = null
+  }
+}
+
+onMounted(loadSharedRequests)
+
 // Reload the page data and the menu badges.
 async function reload() {
-  await load()
+  await Promise.all([load(), loadSharedRequests()])
   notifications.refresh()
 }
 
@@ -273,6 +339,13 @@ async function onAssigned() {
 function openPrint(allocation, notice = '') {
   printNotice.value = notice
   printTarget.value = allocation
+}
+
+function openSharedRequest(share) {
+  openPrint(
+    share.allocation,
+    `Shared by ${share.sender.name} · ${formatDateTime(share.created_at)}`,
+  )
 }
 
 function openView(row) {
@@ -367,6 +440,80 @@ function onResourcesRemoved({ kind, ids }) {
       </ul>
     </BaseCard>
 
+    <BaseCard
+      v-if="auth.canApproveRequests"
+      title="Trip requests shared with me"
+      subtitle="Open or print a request. Removing a share only hides it from your inbox."
+      :padded="false"
+    >
+      <div v-if="sharedRequestsLoading" class="p-card text-small text-ink-muted">
+        Loading shared trip requests...
+      </div>
+      <LoadError
+        v-else-if="sharedRequestsError"
+        :message="sharedRequestsError"
+        @retry="loadSharedRequests"
+      />
+      <template v-else>
+        <EmptyState
+          v-if="!sharedRequests.length"
+          title="No shared trip requests"
+          message="Trip requests sent by other motorpool administrators will appear here."
+        />
+        <ul v-else class="divide-y divide-line">
+          <li
+            v-for="share in sharedRequests"
+            :key="share.id"
+            class="flex flex-col gap-3 px-card py-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div class="min-w-0">
+              <p class="break-words font-medium text-ink">
+                {{ share.allocation.trip?.destination || 'Trip request' }}
+              </p>
+              <p class="mt-1 break-words text-small text-ink-muted">
+                {{ share.allocation.vehicle?.plate_number || 'Vehicle not specified' }}
+                · {{ share.allocation.driver?.name || 'Driver not specified' }}
+              </p>
+              <p class="mt-1 break-words text-small text-ink-muted">
+                From {{ share.sender.name }} · {{ formatDateTime(share.created_at) }}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2 sm:shrink-0">
+              <BaseButton
+                size="sm"
+                variant="outline"
+                @click="openSharedRequest(share)"
+              >
+                Open / Print
+              </BaseButton>
+              <BaseButton
+                size="sm"
+                variant="outline"
+                :disabled="removingSharedRequestId !== null"
+                @click="requestSharedRequestRemoval(share)"
+              >
+                Remove
+              </BaseButton>
+            </div>
+          </li>
+        </ul>
+        <PaginationBar
+          v-if="sharedRequests.length"
+          :meta="sharedRequestsMeta"
+          @change="changeSharedRequestsPage"
+        />
+      </template>
+    </BaseCard>
+
+    <ConfirmInboxRemovalModal
+      :open="Boolean(sharedRequestToRemove)"
+      :document-name="sharedRequestRemovalLabel"
+      :loading="removingSharedRequestId !== null"
+      :error="sharedRequestsActionError"
+      @cancel="sharedRequestToRemove = null; sharedRequestsActionError = ''"
+      @confirm="confirmSharedRequestRemoval"
+    />
+
     <!-- Conflict banner -->
     <div
       v-if="conflictedAllocations.length"
@@ -377,13 +524,13 @@ function onResourcesRemoved({ kind, ids }) {
         {{ conflictTexts.length }} conflict{{ conflictTexts.length > 1 ? 's' : '' }} detected:
         {{ conflictTexts.join(' · ') }}.
         {{
-          auth.isAdministratorOrStaff
+          auth.canApproveRequests
             ? 'Please resolve before confirming the schedule.'
             : 'Please contact an administrator to resolve this conflict.'
         }}
       </p>
       <BaseButton
-        v-if="auth.isAdministratorOrStaff && resolvableConflict"
+        v-if="auth.canApproveRequests && resolvableConflict"
         size="sm"
         variant="outline"
         @click="openEdit(resolvableConflict)"
@@ -418,6 +565,15 @@ function onResourcesRemoved({ kind, ids }) {
               </p>
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
+            <BaseButton
+              v-if="auth.canApproveRequests"
+              size="sm"
+              variant="outline"
+              class="shrink-0"
+              @click="historyVehicle = item"
+            >
+              History
+            </BaseButton>
             <button
               v-if="canManageFleet"
               type="button"
@@ -637,7 +793,7 @@ function onResourcesRemoved({ kind, ids }) {
             <template v-if="row.kind === 'allocation'">
               <!-- Reassign is for scheduled trips only. It turns red when there is a conflict. -->
               <BaseButton
-                v-if="auth.isAdministratorOrStaff && canReassign(row.allocation)"
+                v-if="auth.canApproveRequests && canReassign(row.allocation)"
                 size="sm"
                 :variant="conflicts[row.allocation.id] ? 'danger' : 'outline'"
                 @click="openEdit(row.allocation)"
@@ -742,7 +898,7 @@ function onResourcesRemoved({ kind, ids }) {
     </BaseModal>
 
     <AllocationModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="auth.canApproveRequests"
       :open="modalOpen"
       :allocation="editing"
       :can-change-date="auth.canApproveRequests"
@@ -770,6 +926,12 @@ function onResourcesRemoved({ kind, ids }) {
       :item="editTarget?.item ?? null"
       @close="editTarget = null"
       @updated="onResourceUpdated"
+    />
+
+    <VehicleHistoryModal
+      :open="Boolean(historyVehicle)"
+      :vehicle="historyVehicle"
+      @close="historyVehicle = null"
     />
 
     <RemoveResourcesModal

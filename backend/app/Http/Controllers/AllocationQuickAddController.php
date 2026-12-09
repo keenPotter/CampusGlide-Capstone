@@ -2,16 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Allocation;
 use App\Models\Driver;
 use App\Models\FuelUsageRecord;
 use App\Models\PostTravelReport;
 use App\Models\PreventiveMaintenanceChecklist;
 use App\Models\Trip;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenance;
-use App\Models\User;
 use App\Services\AllocationService;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  * Add, edit and remove drivers and vehicles from the allocation page.
  * Administrators and staff (route middleware).
  *
- * Removing: a driver or vehicle with any history (trips, allocations, reports, maintenance)
+ * Removing: a driver or vehicle with any history (trips, reports, maintenance)
  * is archived (is_active = false) so the old records keep it. One without history is deleted.
  * A driver or vehicle on a scheduled or ongoing trip cannot be removed.
  */
@@ -34,7 +34,7 @@ class AllocationQuickAddController extends Controller
     public function storeDriver(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
+            'name' => ['required', 'string', 'max:120', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             // Column length is 20 in the drivers table.
             'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
             'license_number' => ['required', 'string', 'max:50', 'unique:drivers,license_number'],
@@ -68,8 +68,8 @@ class AllocationQuickAddController extends Controller
         $this->abortIfArchived($driver->is_active === false, 'driver');
 
         $validated = $request->validate([
-            'first_name' => ['required', 'string', 'max:100'],
-            'last_name' => ['required', 'string', 'max:100'],
+            'first_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
+            'last_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
             'license_number' => [
                 'required', 'string', 'max:50',
@@ -110,7 +110,6 @@ class AllocationQuickAddController extends Controller
 
             foreach ($drivers as $driver) {
                 $hasHistory = Trip::where('driver_id', $driver->id)->exists()
-                    || Allocation::where('driver_id', $driver->id)->exists()
                     || User::where('driver_id', $driver->id)->exists();
 
                 if ($hasHistory) {
@@ -183,7 +182,7 @@ class AllocationQuickAddController extends Controller
     /**
      * POST /api/allocation-vehicles/remove   { ids: [1, 2] }
      */
-    public function destroyVehicles(Request $request): JsonResponse
+    public function destroyVehicles(Request $request, AuditLogger $auditLogger): JsonResponse
     {
         $ids = $this->validatedIds($request, 'vehicles');
         $vehicles = Vehicle::whereIn('id', $ids)->where('is_active', true)->get();
@@ -200,14 +199,13 @@ class AllocationQuickAddController extends Controller
             ]);
         }
 
-        $result = DB::transaction(function () use ($vehicles) {
+        $result = DB::transaction(function () use ($vehicles, $request, $auditLogger) {
             $deleted = 0;
             $archived = 0;
 
             foreach ($vehicles as $vehicle) {
                 // Maintenance logs count as history, so deleting never cascades them away.
                 $hasHistory = Trip::where('vehicle_id', $vehicle->id)->exists()
-                    || Allocation::where('vehicle_id', $vehicle->id)->exists()
                     || VehicleMaintenance::where('vehicle_id', $vehicle->id)->exists()
                     || PostTravelReport::where('vehicle_id', $vehicle->id)->exists()
                     || FuelUsageRecord::where('vehicle_id', $vehicle->id)->exists()
@@ -216,10 +214,20 @@ class AllocationQuickAddController extends Controller
                 if ($hasHistory) {
                     $vehicle->update(['is_active' => false]);
                     $archived++;
+                    $disposition = 'archived';
                 } else {
                     $vehicle->delete();
                     $deleted++;
+                    $disposition = 'deleted';
                 }
+
+                $auditLogger->logAction(
+                    $request,
+                    'REMOVE_VEHICLES',
+                    'vehicles',
+                    $vehicle->id,
+                    metadata: ['disposition' => $disposition],
+                );
             }
 
             return compact('deleted', 'archived');

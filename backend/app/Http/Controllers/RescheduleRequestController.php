@@ -243,11 +243,6 @@ class RescheduleRequestController extends Controller
                 'passengers' => $newAuthorizedPassengers,
                 'number_of_passengers' => $newPassengers,
             ]);
-            $allocation->update([
-                'vehicle_id' => $vehicle->id,
-                'driver_id' => $driver->id,
-            ]);
-
             if ($vehicleChanged) {
                 $oldVehicleStillAssigned = Trip::where('vehicle_id', $oldVehicleId)
                     ->whereIn('trip_status', AllocationService::ACTIVE)

@@ -18,9 +18,10 @@ Artisan::command('backups:create', function (\App\Services\SystemBackupService $
     $this->info("Created encrypted database backup {$backup['name']}.");
 })->purpose('Create an encrypted database backup');
 
-Artisan::command('backups:restore {filename} {--force}', function (
+Artisan::command('backups:restore {filename} {--force} {--restore-id=}', function (
     string $filename,
     \App\Services\SystemBackupService $backups,
+    \App\Services\SystemBackupRestoreStatus $statuses,
 ) {
     if (! $this->option('force')) {
         $this->error('Restoring replaces the current database. Re-run with --force after verifying the backup filename.');
@@ -46,7 +47,13 @@ Artisan::command('backups:restore {filename} {--force}', function (
 
     try {
         $safetyBackup = $backups->create($filename);
-        $backups->restore($filename, $safetyBackup);
+        $restoreId = $this->option('restore-id');
+        if ($restoreId !== null && $restoreId !== '') {
+            $statuses->update($restoreId, ['safety_backup' => $safetyBackup['name']]);
+        }
+
+        $restoreResult = $backups->restore($filename, $safetyBackup);
+        $warnings = $restoreResult['warnings'];
         $restoreCompleted = true;
 
         \Illuminate\Support\Facades\DB::purge(config('database.default'));
@@ -61,6 +68,19 @@ Artisan::command('backups:restore {filename} {--force}', function (
         ]);
 
         $this->info("Restored {$filename}. Safety backup saved as {$safetyBackup['name']}.");
+        if ($warnings !== []) {
+            $this->warn('Restore warning - skipped views: ['.implode(', ', $warnings).'].');
+        }
+
+        if ($restoreId !== null && $restoreId !== '') {
+            $statuses->update($restoreId, [
+                'state' => $warnings === [] ? 'completed' : 'completed_with_warnings',
+                'message' => $warnings === []
+                    ? 'Restore completed successfully.'
+                    : 'Restore completed, but these saved views could not be recreated: '.implode(', ', $warnings).'.',
+                'safety_backup' => $safetyBackup['name'],
+            ]);
+        }
     } catch (\Throwable $exception) {
         \Illuminate\Support\Facades\Log::critical('Database backup restore command failed.', [
             'backup' => $filename,

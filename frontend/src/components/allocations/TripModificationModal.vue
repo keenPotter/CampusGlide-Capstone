@@ -120,7 +120,7 @@ async function submit() {
         </div>
         <BaseInput v-model="form.destination" label="Destination" :error="errors.destination" required />
         <BaseInput v-model="form.purpose" label="Purpose" :error="errors.purpose" required />
-        <BaseInput v-model="form.number_of_passengers" label="Passenger count" type="number" min="1" :error="errors.number_of_passengers" required />
+        <BaseInput v-model="form.number_of_passengers" label="Passenger count" type="number" min="1" step="1" :error="errors.number_of_passengers" required />
       </template>
       <p v-if="formError" class="rounded-card bg-red-50 p-3 text-small font-medium text-red-700">{{ formError }}</p>
     </div>

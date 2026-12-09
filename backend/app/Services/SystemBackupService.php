@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
@@ -11,7 +13,7 @@ use RuntimeException;
 
 class SystemBackupService
 {
-    private const FILENAME_PATTERN = '/\Acampusglide_\d{8}_\d{6}_\d{6}_[a-f0-9]{8}\.sql\.gz\.enc\z/i';
+    private const FILENAME_PATTERN = '/\Acampusglide_\d{8}_\d{6}_\d{6}_[a-f0-9]{8}\.(?:backup|sql)\.gz\.enc\z/i';
 
     public function all(): array
     {
@@ -41,28 +43,17 @@ class SystemBackupService
     public function create(?string $preserveFilename = null): array
     {
         $this->ensureAppKey();
-        $connection = $this->mysqlConnection();
-        $process = Process::timeout(config('system-backups.timeout'))
-            ->env($this->processEnvironment($connection))
-            ->run($this->dumpCommand($connection));
-
-        if (! $process->successful()) {
-            Log::error('Database backup process failed.', [
-                'error_output' => $process->errorOutput(),
-            ]);
-
-            throw new RuntimeException('Database backup failed. Check the server logs and MySQL client configuration.');
-        }
-
-        $sql = $process->output();
-        $compressed = $sql === '' ? false : gzencode($sql, 6);
+        $connection = $this->databaseConnection();
+        $snapshot = app(NativeDatabaseSnapshot::class)->export($connection);
+        $payload = json_encode($snapshot, JSON_THROW_ON_ERROR);
+        $compressed = $payload === '' ? false : gzencode($payload, 6);
 
         if ($compressed === false) {
-            throw new RuntimeException('Database backup produced no usable SQL output.');
+            throw new RuntimeException('Database backup produced no usable snapshot.');
         }
 
         $filename = sprintf(
-            'campusglide_%s_%s.sql.gz.enc',
+            'campusglide_%s_%s.backup.gz.enc',
             now()->format('Ymd_His_u'),
             substr(str_replace('-', '', (string) Str::uuid()), 0, 8),
         );
@@ -79,33 +70,61 @@ class SystemBackupService
 
     public function restore(string $filename, ?array $safetyBackup = null): array
     {
-        $sql = $this->readSql($filename);
-        $safetyBackup ??= $this->create($filename);
-        $connection = $this->mysqlConnection();
-        $process = Process::timeout(config('system-backups.timeout'))
-            ->env($this->processEnvironment($connection))
-            ->input($sql)
-            ->run($this->restoreCommand($connection));
+        $payload = $this->readPayload($filename);
+        $snapshot = null;
 
-        if (! $process->successful()) {
-            Log::critical('Database restore process failed.', [
-                'backup' => $filename,
-                'safety_backup' => $safetyBackup['name'],
-                'error_output' => $process->errorOutput(),
-            ]);
-
-            throw new RuntimeException(
-                "Database restore failed. Safety backup {$safetyBackup['name']} was retained; keep the application in maintenance mode and inspect the server logs.",
-            );
+        if (str_ends_with(strtolower($filename), '.backup.gz.enc')) {
+            $snapshot = app(NativeDatabaseSnapshot::class)->validate($payload);
+        } elseif ($this->isNativeSnapshot($payload)) {
+            $snapshot = app(NativeDatabaseSnapshot::class)->validate($payload);
+        } elseif ($payload === '') {
+            throw new RuntimeException('The selected backup is invalid or could not be decompressed.');
         }
 
-        return $safetyBackup;
+        $safetyBackup ??= $this->create($filename);
+        $warnings = [];
+
+        if ($snapshot !== null) {
+            $warnings = app(NativeDatabaseSnapshot::class)->restore($this->databaseConnection(), $snapshot);
+        } else {
+            $sql = $payload;
+            $connection = $this->mysqlConnection();
+            $process = Process::timeout(config('system-backups.timeout'))
+                ->env($this->processEnvironment($connection))
+                ->input($sql)
+                ->run($this->restoreCommand($connection));
+
+            if (! $process->successful()) {
+                Log::critical('Database restore process failed.', [
+                    'backup' => $filename,
+                    'safety_backup' => $safetyBackup['name'],
+                    'error_output' => $process->errorOutput(),
+                ]);
+
+                throw new RuntimeException(
+                    "Database restore failed. Safety backup {$safetyBackup['name']} was retained; keep the application in maintenance mode and inspect the server logs.",
+                );
+            }
+        }
+
+        return [
+            'safety_backup' => $safetyBackup,
+            'warnings' => $warnings,
+        ];
     }
 
     public function assertRestorable(string $filename): void
     {
+        $payload = $this->readPayload($filename);
+
+        if (str_ends_with(strtolower($filename), '.backup.gz.enc') || $this->isNativeSnapshot($payload)) {
+            app(NativeDatabaseSnapshot::class)->validate($payload);
+            $this->databaseConnection();
+
+            return;
+        }
+
         $this->mysqlConnection();
-        $this->readSql($filename);
     }
 
     public function downloadPath(string $filename): string
@@ -148,7 +167,7 @@ class SystemBackupService
         ];
     }
 
-    private function readSql(string $filename): string
+    private function readPayload(string $filename): string
     {
         $this->ensureAppKey();
         $path = $this->backupPath($filename);
@@ -167,6 +186,11 @@ class SystemBackupService
         }
 
         return $sql;
+    }
+
+    private function isNativeSnapshot(string $payload): bool
+    {
+        return str_starts_with(ltrim($payload), '{"format":"campusglide-database-backup"');
     }
 
     private function ensureAppKey(): void
@@ -201,19 +225,12 @@ class SystemBackupService
         return $connection;
     }
 
-    private function dumpCommand(array $connection): array
+    private function databaseConnection(): Connection
     {
-        return [
-            config('system-backups.mysqldump_binary'),
-            ...$this->connectionArguments($connection),
-            '--default-character-set=utf8mb4',
-            '--single-transaction',
-            '--routines',
-            '--triggers',
-            '--hex-blob',
-            '--skip-comments',
-            $connection['database'],
-        ];
+        $name = config('database.default');
+        $this->mysqlConnection();
+
+        return DB::connection($name);
     }
 
     private function restoreCommand(array $connection): array

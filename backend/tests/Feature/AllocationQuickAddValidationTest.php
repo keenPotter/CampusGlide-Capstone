@@ -50,4 +50,19 @@ class AllocationQuickAddValidationTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.contact_number', '09123456789');
     }
+
+    public function test_driver_quick_add_rejects_digits_in_the_driver_name(): void
+    {
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->postJson('/api/allocation-drivers', [
+                'name' => 'Jordan2 Lee',
+                'contact_number' => '09123456789',
+                'license_number' => 'LICENSE-NAME-001',
+                'license_expiry_date' => now()->addYear()->toDateString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('name');
+    }
 }

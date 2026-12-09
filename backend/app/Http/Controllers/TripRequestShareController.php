@@ -18,8 +18,8 @@ class TripRequestShareController extends Controller
 {
     private const WITH = [
         'allocation.trip.vehicleRequest.requester',
-        'allocation.vehicle',
-        'allocation.driver',
+        'allocation.trip.vehicle',
+        'allocation.trip.driver',
         'allocation.allocatedBy',
         'sender',
         'recipient',
@@ -27,11 +27,11 @@ class TripRequestShareController extends Controller
 
     /**
      * GET /api/admins
-     * Other active administrators who can receive a trip request.
+     * Other active administrators and super administrators who can receive a trip request.
      */
     public function admins(Request $request): JsonResponse
     {
-        $admins = User::where('role', User::ROLE_ADMINISTRATOR)
+        $admins = User::whereIn('role', [User::ROLE_ADMINISTRATOR, User::ROLE_SUPER_ADMIN])
             ->where('is_active', true)
             ->where('id', '!=', $request->user()->id)
             ->orderBy('email')
@@ -54,9 +54,10 @@ class TripRequestShareController extends Controller
     {
         $shares = TripRequestShare::with(self::WITH)
             ->where('recipient_id', $request->user()->id)
+            ->whereNull('dismissed_at')
             ->latest()
-            ->limit(100)
-            ->get();
+            ->orderByDesc('id')
+            ->paginate(3);
 
         return TripRequestShareResource::collection($shares);
     }
@@ -71,7 +72,9 @@ class TripRequestShareController extends Controller
             'recipient_id' => [
                 'required',
                 'integer',
-                Rule::exists('users', 'id')->where('role', User::ROLE_ADMINISTRATOR),
+                Rule::exists('users', 'id')
+                    ->whereIn('role', [User::ROLE_ADMINISTRATOR, User::ROLE_SUPER_ADMIN])
+                    ->where('is_active', true),
             ],
         ]);
 
@@ -88,5 +91,17 @@ class TripRequestShareController extends Controller
         return (new TripRequestShareResource($share->load(self::WITH)))
             ->response()
             ->setStatusCode(201);
+    }
+
+    /**
+     * DELETE /api/trip-request-shares/{share}
+     */
+    public function destroy(Request $request, TripRequestShare $share): JsonResponse
+    {
+        abort_unless((int) $share->recipient_id === (int) $request->user()->id, 404);
+
+        $share->forceFill(['dismissed_at' => now()])->save();
+
+        return response()->json(['message' => 'Trip request removed from your inbox.']);
     }
 }

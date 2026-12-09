@@ -115,13 +115,33 @@ async function save() {
   <BaseModal :open="Boolean(item)" :title="title" :subtitle="subtitle" @close="emit('close')">
     <div v-if="isDriver" class="flex flex-col gap-4">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <BaseInput v-model="form.first_name" label="First name" :error="errors.first_name" required />
-        <BaseInput v-model="form.last_name" label="Last name" :error="errors.last_name" required />
+        <BaseInput
+          v-model="form.first_name"
+          label="First name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="errors.first_name"
+          required
+        />
+        <BaseInput
+          v-model="form.last_name"
+          label="Last name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          :error="errors.last_name"
+          required
+        />
       </div>
       <BaseInput
         v-model="form.contact_number"
         label="Contact number"
         type="tel"
+        input-mode="numeric"
+        input-filter="digits"
+        pattern="09[0-9]{9}"
+        title="Enter an 11-digit mobile number starting with 09."
         placeholder="09XXXXXXXXX"
         max-length="11"
         :error="errors.contact_number"
@@ -157,6 +177,7 @@ async function save() {
         type="number"
         min="1"
         max="100"
+        step="1"
         :error="errors.capacity"
         required
       />

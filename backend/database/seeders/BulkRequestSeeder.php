@@ -140,8 +140,6 @@ class BulkRequestSeeder extends Seeder
             DB::table('allocations')->insert([
                 'id' => $id,
                 'trip_id' => $id,
-                'vehicle_id' => self::VEHICLES[$slot],
-                'driver_id' => self::DRIVERS[$i % 5],
                 'allocated_by' => $approver,
                 'allocation_date' => $decided,
                 'notes' => null,

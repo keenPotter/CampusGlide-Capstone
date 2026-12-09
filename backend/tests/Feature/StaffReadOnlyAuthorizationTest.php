@@ -124,6 +124,44 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_staff_cannot_reassign_an_allocated_trip(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        [, $trip, $allocation] = $this->createScheduledAllocation($administrator);
+        $replacementVehicle = Vehicle::create([
+            'plate_number' => 'STAFF-REASSIGN-001',
+            'vehicle_model' => 'Replacement Van',
+            'vehicle_type' => 'van',
+        ]);
+        $replacementDriver = Driver::create([
+            'first_name' => 'Replacement',
+            'last_name' => 'Driver',
+            'license_number' => 'STAFF-REASSIGN-LICENSE-001',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson("/api/allocations/{$allocation->id}", [
+                'vehicle_id' => $replacementVehicle->id,
+                'driver_id' => $replacementDriver->id,
+            ])
+            ->assertForbidden();
+
+        $this->assertSame($trip->vehicle_id, $trip->fresh()->vehicle_id);
+        $this->assertSame($trip->driver_id, $trip->fresh()->driver_id);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->putJson("/api/allocations/{$allocation->id}", [
+                'vehicle_id' => $replacementVehicle->id,
+                'driver_id' => $replacementDriver->id,
+            ])
+            ->assertOk();
+
+        $this->assertSame($replacementVehicle->id, $trip->fresh()->vehicle_id);
+        $this->assertSame($replacementDriver->id, $trip->fresh()->driver_id);
+    }
+
     public function test_only_super_admin_can_add_edit_and_remove_vehicles_and_drivers(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
@@ -203,16 +241,28 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/allocation-vehicles/remove', ['ids' => [$vehicle->id]])
             ->assertOk();
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'REMOVE_VEHICLES',
+            'target_table' => 'vehicles',
+            'target_id' => (string) $vehicle->id,
+        ]);
         $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/allocation-drivers/remove', ['ids' => [$driver->id]])
             ->assertOk();
     }
 
-    public function test_staff_can_view_and_send_an_approved_trip_ticket_to_an_administrator(): void
+    public function test_staff_can_send_approved_trip_tickets_to_admins_and_super_admins(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         [, $trip, $allocation] = $this->createScheduledAllocation($administrator);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/admins')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['id' => $superAdmin->id, 'name' => $superAdmin->full_name]);
 
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/allocations')
@@ -245,11 +295,68 @@ class StaffReadOnlyAuthorizationTest extends TestCase
                 'recipient_id' => $administrator->id,
             ])
             ->assertCreated();
+        $this->postJson('/api/trip-request-shares', [
+            'allocation_id' => $allocation->id,
+            'recipient_id' => $superAdmin->id,
+        ])->assertCreated();
 
-        $this->assertDatabaseHas('trip_request_shares', [
+        $this->assertDatabaseHas('shares', [
+            'share_type' => 'trip_request',
             'allocation_id' => $allocation->id,
             'sender_id' => $staff->id,
             'recipient_id' => $administrator->id,
+        ]);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->getJson('/api/trip-request-shares')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sender.id', $staff->id)
+            ->assertJsonPath('data.0.allocation.id', $allocation->id);
+    }
+
+    public function test_trip_request_inbox_is_paginated_and_recipients_can_remove_shares(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        [, , $allocation] = $this->createScheduledAllocation($administrator);
+
+        foreach (range(1, 4) as $index) {
+            $this->actingAs($staff, 'sanctum')
+                ->postJson('/api/trip-request-shares', [
+                    'allocation_id' => $allocation->id,
+                    'recipient_id' => $superAdmin->id,
+                ])
+                ->assertCreated();
+        }
+
+        $inbox = $this->actingAs($superAdmin, 'sanctum')
+            ->getJson('/api/trip-request-shares')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.total', 4)
+            ->assertJsonPath('meta.per_page', 3);
+
+        $shareId = $inbox->json('data.0.id');
+
+        $this->actingAs($staff, 'sanctum')
+            ->deleteJson("/api/trip-request-shares/{$shareId}")
+            ->assertNotFound();
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->deleteJson("/api/trip-request-shares/{$shareId}")
+            ->assertOk();
+
+        $this->getJson('/api/trip-request-shares')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.total', 3);
+
+        $this->assertDatabaseMissing('shares', [
+            'share_type' => 'trip_request',
+            'id' => $shareId,
+            'dismissed_at' => null,
         ]);
     }
 
@@ -287,8 +394,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);

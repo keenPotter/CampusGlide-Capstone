@@ -15,6 +15,10 @@ const props = defineProps({
   max: { type: [String, Number], default: undefined },
   maxLength: { type: [String, Number], default: undefined },
   step: { type: [String, Number], default: undefined },
+  pattern: { type: String, default: undefined },
+  title: { type: String, default: undefined },
+  inputMode: { type: String, default: undefined },
+  inputFilter: { type: String, default: '' },
   autocomplete: { type: String, default: undefined },
   name: { type: String, default: undefined },
   id: { type: String, default: undefined },
@@ -30,6 +34,46 @@ const inputType = computed(() => (
     ? 'text'
     : props.type
 ))
+
+function acceptsInsertedText(value) {
+  if (props.type === 'number') {
+    const decimalAllowed = props.step === 'any'
+      || (props.step !== undefined && Number(props.step) % 1 !== 0)
+    const negativeAllowed = props.min === undefined || Number(props.min) < 0
+    const pattern = decimalAllowed
+      ? (negativeAllowed ? /^-?\d*\.?\d*$/ : /^\d*\.?\d*$/)
+      : (negativeAllowed ? /^-?\d*$/ : /^\d*$/)
+
+    return pattern.test(value)
+  }
+
+  if (props.inputFilter === 'name') return /^[\p{L}\p{M} .’'\-]*$/u.test(value)
+  if (props.inputFilter === 'digits') return /^\d*$/.test(value)
+  if (props.inputFilter === 'phone') return /^[0-9+(). -]*$/.test(value)
+
+  return true
+}
+
+function guardInsertedText(event, value) {
+  if (event.inputType?.startsWith('delete') || value === null || value === undefined) return
+  if (!acceptsInsertedText(value)) event.preventDefault()
+}
+
+function guardBeforeInput(event) {
+  guardInsertedText(event, event.data)
+}
+
+function guardPaste(event) {
+  guardInsertedText(event, event.clipboardData?.getData('text'))
+}
+
+function guardNumberKeydown(event) {
+  if (props.type !== 'number' || event.ctrlKey || event.metaKey || event.altKey) return
+
+  const disallowed = ['e', 'E', '+'].includes(event.key)
+    || (event.key === '-' && props.min !== undefined && Number(props.min) >= 0)
+  if (disallowed) event.preventDefault()
+}
 
 function updateValue(event) {
   const value = event.target.value
@@ -62,6 +106,9 @@ function updateValue(event) {
         :max="max"
         :maxlength="maxLength"
         :step="step"
+        :pattern="pattern"
+        :title="title"
+        :inputmode="inputMode"
         :autocomplete="autocomplete"
         :name="name"
         :id="id"
@@ -72,6 +119,9 @@ function updateValue(event) {
           showPasswordToggle && type === 'password' ? 'pr-10' : '',
           showPasswordToggle && type === 'password' ? 'password-toggle-input' : '',
         ]"
+        @keydown="guardNumberKeydown"
+        @beforeinput="guardBeforeInput"
+        @paste="guardPaste"
         @input="updateValue"
       />
       <button

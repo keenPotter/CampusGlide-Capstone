@@ -7,9 +7,8 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * One allocation record per trip: who assigned which vehicle and driver, and when.
- * The vehicle and driver are the same as on the trip. The administrator and the date
- * are the ones who approved the request.
+ * One allocation record per trip, recording who allocated it and when.
+ * The administrator and date are the ones who approved the request.
  * The RUV number is filled in for trips whose form was already printed
  * (completed and in progress). The next printed form continues from the last number.
  */
@@ -47,8 +46,6 @@ class AllocationSeeder extends Seeder
             $rows[] = [
                 'id' => $trip->id,
                 'trip_id' => $trip->id,
-                'vehicle_id' => $trip->vehicle_id,
-                'driver_id' => $trip->driver_id,
                 'allocated_by' => $trip->approved_by,
                 'allocation_date' => $trip->approved_date,
                 'notes' => self::NOTES[$trip->vehicle_request_id] ?? null,

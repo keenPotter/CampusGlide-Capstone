@@ -236,6 +236,9 @@ function closeConflict() {
           id="on-site-requester-name"
           v-model="form.requester_name"
           label="Full Name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
           placeholder="e.g. Juan Dela Cruz"
           :error="errors.requester_name"
           required
@@ -252,7 +255,13 @@ function closeConflict() {
           id="on-site-requester-contact"
           v-model="form.requester_contact"
           label="Contact Number"
+          type="tel"
+          input-mode="tel"
+          input-filter="phone"
+          pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+          title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
           placeholder="e.g. 09XXXXXXXXX"
+          max-length="20"
           :error="errors.requester_contact"
           required
         />
