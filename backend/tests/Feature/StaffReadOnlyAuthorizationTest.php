@@ -124,6 +124,44 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_staff_cannot_reassign_an_allocated_trip(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        [, $trip, $allocation] = $this->createScheduledAllocation($administrator);
+        $replacementVehicle = Vehicle::create([
+            'plate_number' => 'STAFF-REASSIGN-001',
+            'vehicle_model' => 'Replacement Van',
+            'vehicle_type' => 'van',
+        ]);
+        $replacementDriver = Driver::create([
+            'first_name' => 'Replacement',
+            'last_name' => 'Driver',
+            'license_number' => 'STAFF-REASSIGN-LICENSE-001',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson("/api/allocations/{$allocation->id}", [
+                'vehicle_id' => $replacementVehicle->id,
+                'driver_id' => $replacementDriver->id,
+            ])
+            ->assertForbidden();
+
+        $this->assertSame($trip->vehicle_id, $trip->fresh()->vehicle_id);
+        $this->assertSame($trip->driver_id, $trip->fresh()->driver_id);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->putJson("/api/allocations/{$allocation->id}", [
+                'vehicle_id' => $replacementVehicle->id,
+                'driver_id' => $replacementDriver->id,
+            ])
+            ->assertOk();
+
+        $this->assertSame($replacementVehicle->id, $trip->fresh()->vehicle_id);
+        $this->assertSame($replacementDriver->id, $trip->fresh()->driver_id);
+    }
+
     public function test_only_super_admin_can_add_edit_and_remove_vehicles_and_drivers(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);

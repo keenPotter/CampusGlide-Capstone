@@ -524,13 +524,13 @@ function onResourcesRemoved({ kind, ids }) {
         {{ conflictTexts.length }} conflict{{ conflictTexts.length > 1 ? 's' : '' }} detected:
         {{ conflictTexts.join(' · ') }}.
         {{
-          auth.isAdministratorOrStaff
+          auth.canApproveRequests
             ? 'Please resolve before confirming the schedule.'
             : 'Please contact an administrator to resolve this conflict.'
         }}
       </p>
       <BaseButton
-        v-if="auth.isAdministratorOrStaff && resolvableConflict"
+        v-if="auth.canApproveRequests && resolvableConflict"
         size="sm"
         variant="outline"
         @click="openEdit(resolvableConflict)"
@@ -793,7 +793,7 @@ function onResourcesRemoved({ kind, ids }) {
             <template v-if="row.kind === 'allocation'">
               <!-- Reassign is for scheduled trips only. It turns red when there is a conflict. -->
               <BaseButton
-                v-if="auth.isAdministratorOrStaff && canReassign(row.allocation)"
+                v-if="auth.canApproveRequests && canReassign(row.allocation)"
                 size="sm"
                 :variant="conflicts[row.allocation.id] ? 'danger' : 'outline'"
                 @click="openEdit(row.allocation)"
@@ -898,7 +898,7 @@ function onResourcesRemoved({ kind, ids }) {
     </BaseModal>
 
     <AllocationModal
-      v-if="auth.isAdministratorOrStaff"
+      v-if="auth.canApproveRequests"
       :open="modalOpen"
       :allocation="editing"
       :can-change-date="auth.canApproveRequests"
