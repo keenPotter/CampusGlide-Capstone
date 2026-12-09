@@ -8,10 +8,11 @@ use App\Models\FuelUsageRecord;
 use App\Models\PostTravelReport;
 use App\Models\PreventiveMaintenanceChecklist;
 use App\Models\Trip;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleMaintenance;
-use App\Models\User;
 use App\Services\AllocationService;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -183,7 +184,7 @@ class AllocationQuickAddController extends Controller
     /**
      * POST /api/allocation-vehicles/remove   { ids: [1, 2] }
      */
-    public function destroyVehicles(Request $request): JsonResponse
+    public function destroyVehicles(Request $request, AuditLogger $auditLogger): JsonResponse
     {
         $ids = $this->validatedIds($request, 'vehicles');
         $vehicles = Vehicle::whereIn('id', $ids)->where('is_active', true)->get();
@@ -200,7 +201,7 @@ class AllocationQuickAddController extends Controller
             ]);
         }
 
-        $result = DB::transaction(function () use ($vehicles) {
+        $result = DB::transaction(function () use ($vehicles, $request, $auditLogger) {
             $deleted = 0;
             $archived = 0;
 
@@ -216,10 +217,20 @@ class AllocationQuickAddController extends Controller
                 if ($hasHistory) {
                     $vehicle->update(['is_active' => false]);
                     $archived++;
+                    $disposition = 'archived';
                 } else {
                     $vehicle->delete();
                     $deleted++;
+                    $disposition = 'deleted';
                 }
+
+                $auditLogger->logAction(
+                    $request,
+                    'REMOVE_VEHICLES',
+                    'vehicles',
+                    $vehicle->id,
+                    metadata: ['disposition' => $disposition],
+                );
             }
 
             return compact('deleted', 'archived');

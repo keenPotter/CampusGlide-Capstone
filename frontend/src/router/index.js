@@ -65,6 +65,12 @@ const routes = [
     meta: { requiresAuth: true, roles: ['super_admin', 'administrator', 'staff'] },
   },
   {
+    path: '/reports',
+    name: 'reports',
+    component: () => import('@/views/reports/TripReportView.vue'),
+    meta: { requiresAuth: true, roles: ['super_admin', 'administrator'] },
+  },
+  {
     path: '/my-trips',
     alias: '/my-trip-schedule',
     name: 'myTrips',

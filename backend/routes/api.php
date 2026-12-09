@@ -16,10 +16,13 @@ use App\Http\Controllers\RescheduleRequestController;
 use App\Http\Controllers\RoleTransferController;
 use App\Http\Controllers\SystemBackupController;
 use App\Http\Controllers\TripController;
+use App\Http\Controllers\TripReportController;
+use App\Http\Controllers\TripReportShareController;
 use App\Http\Controllers\TripRequestShareController;
 use App\Http\Controllers\TripViewController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleHistoryController;
 use App\Http\Controllers\VehicleRequestController;
 use Illuminate\Support\Facades\Route;
 
@@ -55,6 +58,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/vehicles', [VehicleController::class, 'index']);
         Route::get('/vehicles/{vehicle}/status', [VehicleController::class, 'status']);
     });
+    Route::middleware('role:super_admin,administrator')->group(function () {
+        Route::get('/vehicles/{vehicle}/history', [VehicleHistoryController::class, 'index'])
+            ->whereNumber('vehicle');
+        Route::get('/trip-reports', [TripReportController::class, 'index']);
+        Route::get('/trip-report-recipients', [TripReportShareController::class, 'recipients']);
+        Route::get('/trip-report-shares', [TripReportShareController::class, 'index']);
+        Route::post('/trip-report-shares', [TripReportShareController::class, 'store']);
+        Route::delete('/trip-report-shares/{share}', [TripReportShareController::class, 'destroy'])
+            ->whereNumber('share');
+    });
 
     // Trip-view state is per-user; drivers may only mark their own assigned trips viewed.
     Route::middleware('role:super_admin,administrator,staff,driver')->group(function () {
@@ -75,6 +88,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/trip-request-shares', [TripRequestShareController::class, 'index']);
         Route::post('/trip-request-shares', [TripRequestShareController::class, 'store'])
             ->middleware('audit:SEND_TRIP_REQUEST,trip_request_shares');
+        Route::delete('/trip-request-shares/{share}', [TripRequestShareController::class, 'destroy'])
+            ->whereNumber('share');
     });
 
     // ---------- Faculty and Driver trip views ----------
@@ -159,8 +174,7 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('audit:UPDATE_VEHICLE,vehicles');
         Route::post('/allocation-drivers/remove', [AllocationQuickAddController::class, 'destroyDrivers'])
             ->middleware('audit:REMOVE_DRIVERS,drivers');
-        Route::post('/allocation-vehicles/remove', [AllocationQuickAddController::class, 'destroyVehicles'])
-            ->middleware('audit:REMOVE_VEHICLES,vehicles');
+        Route::post('/allocation-vehicles/remove', [AllocationQuickAddController::class, 'destroyVehicles']);
     });
 
     // Maintenance monitoring and fleet forms are restricted to Admin roles.

@@ -132,7 +132,7 @@ async function send() {
               v-model="recipientId"
               label="Send this trip request to"
               :options="adminOptions"
-              placeholder="Select an administrator"
+              placeholder="Select an Admin or Super Admin"
               :disabled="sending"
             />
             <div class="flex justify-end">
@@ -142,7 +142,7 @@ async function send() {
             </div>
           </template>
           <p v-else class="text-small text-ink-muted">
-            No other administrator accounts are available to receive this request.
+            No other active Admin or Super Admin accounts are available.
           </p>
         </div>
 
