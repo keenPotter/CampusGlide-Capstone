@@ -25,6 +25,12 @@ class TripReportController extends Controller
             'status' => ['nullable', 'in:scheduled,in_progress,completed,cancelled'],
             'vehicle_id' => ['nullable', 'integer', 'exists:vehicles,id'],
             'driver_id' => ['nullable', 'integer', 'exists:drivers,id'],
+            'trip_type' => ['nullable', 'in:inclusive,exclusive'],
+            'month_from' => ['nullable', 'integer', 'between:1,12'],
+            'month_to' => ['nullable', 'integer', 'between:1,12'],
+            'year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'year_to' => ['nullable', 'integer', 'between:1900,2200'],
+            'search' => ['nullable', 'string', 'max:255'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'between:1,100'],
         ]);
@@ -47,6 +53,46 @@ class TripReportController extends Controller
         }
         if (! empty($filters['driver_id'])) {
             $query->where('driver_id', $filters['driver_id']);
+        }
+        if (! empty($filters['trip_type'])) {
+            $query->whereHas('vehicleRequest', fn ($requestQuery) =>
+                $requestQuery->where('trip_type', $filters['trip_type'])
+            );
+        }
+
+        // Same month and year ranges as the other pages: each range is checked on its own.
+        if (! empty($filters['month_from'])) {
+            $query->whereMonth('trip_date', '>=', $filters['month_from']);
+        }
+        if (! empty($filters['month_to'])) {
+            $query->whereMonth('trip_date', '<=', $filters['month_to']);
+        }
+        if (! empty($filters['year_from'])) {
+            $query->whereYear('trip_date', '>=', $filters['year_from']);
+        }
+        if (! empty($filters['year_to'])) {
+            $query->whereYear('trip_date', '<=', $filters['year_to']);
+        }
+
+        if (! empty($filters['search'])) {
+            $pattern = '%' . trim($filters['search']) . '%';
+            $query->where(function ($searchQuery) use ($pattern) {
+                $searchQuery
+                    ->matchingDestinationOrPurpose($pattern)
+                    ->orWhereHas('vehicle', fn ($vehicleQuery) =>
+                        $vehicleQuery->where('vehicle_model', 'like', $pattern)
+                            ->orWhere('plate_number', 'like', $pattern)
+                    )
+                    ->orWhereHas('driver', fn ($driverQuery) => $driverQuery->matching($pattern))
+                    ->orWhereHas('vehicleRequest.requester', fn ($requesterQuery) =>
+                        $requesterQuery->where('first_name', 'like', $pattern)
+                            ->orWhere('last_name', 'like', $pattern)
+                    )
+                    ->orWhereHas('vehicleRequest', fn ($requestQuery) =>
+                        $requestQuery->where('requester_name', 'like', $pattern)
+                            ->orWhere('requester_department', 'like', $pattern)
+                    );
+            });
         }
 
         $summary = [

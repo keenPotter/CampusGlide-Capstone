@@ -39,12 +39,8 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
   const activeDateLabel = ref('')
   const listSearch = ref('')
   const listStatus = ref('')
-  const listMonth = ref('')
-  const listYear = ref('')
-  const listMonthFrom = ref('')
-  const listMonthTo = ref('')
-  const listYearFrom = ref('')
-  const listYearTo = ref('')
+  const listVehicle = ref('')
+  const listDriver = ref('')
   const listPage = ref(1)
   const tripListItems = ref([])
   const tripListMeta = ref({ current_page: 1, last_page: 1, total: 0 })
@@ -186,13 +182,9 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
           page: listPage.value,
           trip_type: currentTripType.value,
           status: listStatus.value || undefined,
-          month: listMonth.value || undefined,
-          year: listYear.value || undefined,
-          month_from: listMonthFrom.value || undefined,
-          month_to: listMonthTo.value || undefined,
-          year_from: listYearFrom.value || undefined,
-          year_to: listYearTo.value || undefined,
           search: listSearch.value.trim() || undefined,
+          vehicle_id: listVehicle.value || undefined,
+          driver_id: listDriver.value || undefined,
         },
       })
 
@@ -208,7 +200,7 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     }
   }
 
-  watch([currentView, currentTripType, listSearch, listStatus, listMonth, listYear, listMonthFrom, listMonthTo, listYearFrom, listYearTo], () => {
+  watch([currentView, currentTripType, listSearch, listStatus, listVehicle, listDriver], () => {
     if (listPage.value !== 1) {
       listPage.value = 1
     } else if (currentView.value === 'list') {
@@ -412,12 +404,8 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     scheduledTripList,
     listSearch,
     listStatus,
-    listMonth,
-    listYear,
-    listMonthFrom,
-    listMonthTo,
-    listYearFrom,
-    listYearTo,
+    listVehicle,
+    listDriver,
     tripListItems,
     tripListMeta,
     tripListLoading,

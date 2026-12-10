@@ -13,6 +13,7 @@ class TripReportShareResource extends JsonResource
             'id' => $this->id,
             'filters' => $this->filters,
             'created_at' => $this->created_at?->toISOString(),
+            'read_at' => $this->read_at,
             'sender' => [
                 'id' => $this->sender->id,
                 'name' => $this->sender->full_name,

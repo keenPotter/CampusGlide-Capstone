@@ -62,6 +62,31 @@ class TripResource extends JsonResource
         ];
     }
 
+    private static function freeWindow($trip): ?array
+    {
+        $window = $trip->freeWindow();
+        if (! $window) {
+            return null;
+        }
+
+        return [
+            'returning_at' => $window['returning_at']?->toIso8601String(),
+            'back_at' => $window['back_at']?->toIso8601String(),
+            'until' => $window['until']?->format('Y-m-d H:i'),
+            // Filled by My Trips for drivers: their other trips that start inside the gap.
+            'trips' => $trip->relationLoaded('gapTrips')
+                ? $trip->gapTrips->map(fn ($gapTrip) => [
+                    'id' => $gapTrip->id,
+                    'destination' => $gapTrip->destination,
+                    'trip_date' => $gapTrip->trip_date?->toDateString(),
+                    'departure_time' => $gapTrip->departure_time,
+                    'estimated_return_time' => $gapTrip->estimated_return_time,
+                    'trip_status' => $gapTrip->trip_status,
+                ])->values()
+                : null, // not looked up (only My Trips for drivers fills it)
+        ];
+    }
+
     /** Driver status fields; filled only when the status relations are loaded. */
     public static function driverStatus($trip): array
     {
@@ -83,6 +108,8 @@ class TripResource extends JsonResource
             ] : null,
             // Set while the driver is back on campus: the vehicle and driver are free until then.
             'free_until' => $trip->relationLoaded('statusUpdates') ? $trip->freeUntil()?->format('Y-m-d H:i') : null,
+            // The gap between drop-off and pickup, and (for the driver's My Trips) the trips booked in it.
+            'free_window' => self::freeWindow($trip),
             'next_statuses' => array_map(
                 fn (string $status) => ['status' => $status, 'label' => TripStatusUpdate::LABELS[$status]],
                 $next

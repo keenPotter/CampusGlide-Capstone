@@ -1,13 +1,15 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
 import api, { errorMessage } from '@/lib/api'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, MONTH_OPTIONS, YEAR_OPTIONS } from '@/lib/format'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import RefreshButton from '@/components/ui/RefreshButton.vue'
 import LoadError from '@/components/ui/LoadError.vue'
+import PrintableReport from '@/components/reports/PrintableReport.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
 
 const logs = ref([])
 const paginationMeta = ref(null)
@@ -16,6 +18,22 @@ const loadError = ref('')
 const page = ref(1)
 const actionFilter = ref('')
 const userEmail = ref('')
+// Same month and year ranges as the Reports page; they also set what Print includes.
+const monthFrom = ref('')
+const monthTo = ref('')
+const yearFrom = ref('')
+const yearTo = ref('')
+
+function filterParams() {
+  return {
+    action: actionFilter.value || undefined,
+    username: userEmail.value.trim() || undefined,
+    month_from: monthFrom.value || undefined,
+    month_to: monthTo.value || undefined,
+    year_from: yearFrom.value || undefined,
+    year_to: yearTo.value || undefined,
+  }
+}
 
 const actionOptions = [
   'LOGIN',
@@ -75,8 +93,7 @@ async function loadLogs() {
       params: {
         page: page.value,
         per_page: 20,
-        action: actionFilter.value || undefined,
-        username: userEmail.value || undefined,
+        ...filterParams(),
       },
     })
     logs.value = response.data?.data ?? []
@@ -116,7 +133,7 @@ function transferDescription(metadata) {
   return `${role} transferred from ${previous} to ${next}; outgoing holder(s) ${status}.`
 }
 
-watch([actionFilter, userEmail], (_, __, onCleanup) => {
+watch([actionFilter, userEmail, monthFrom, monthTo, yearFrom, yearTo], (_, __, onCleanup) => {
   page.value = 1
   const timeout = setTimeout(loadLogs, 250)
   onCleanup(() => clearTimeout(timeout))
@@ -134,61 +151,61 @@ onMounted(loadLogs)
       </div>
       <div class="page-actions">
         <RefreshButton :loading="loading" label="Refresh audit log" @click="loadLogs" />
+        <!-- Print only: no other account may read audit logs. -->
+        <PrintableReport kind="audit" :filters="filterParams()" :disabled="loading" />
       </div>
     </div>
 
+    <!-- Filters: same layout as the other modules -->
     <BaseCard>
-      <div class="mb-4 grid gap-3 sm:grid-cols-2">
-        <BaseSelect
-          v-model="actionFilter"
-          label="Action type"
-          :options="actionOptions"
-          placeholder="All actions"
-          allow-empty
-        />
-        <BaseInput
-          v-model="userEmail"
-          label="Username"
-          type="search"
-          placeholder="Search by username..."
-        />
+      <div class="flex flex-col gap-3">
+        <BaseInput v-model="userEmail" type="search" placeholder="Search by username..." />
+        <div class="filter-grid">
+          <BaseSelect v-model="actionFilter" :options="actionOptions" placeholder="All actions" allow-empty />
+          <BaseSelect v-model="monthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
+          <BaseSelect v-model="monthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
+          <BaseSelect v-model="yearFrom" :options="YEAR_OPTIONS" placeholder="Year from" allow-empty />
+          <BaseSelect v-model="yearTo" :options="YEAR_OPTIONS" placeholder="Year to" allow-empty />
+        </div>
       </div>
+    </BaseCard>
 
+    <BaseCard title="Audit records" :padded="false">
       <div v-if="loading" class="flex justify-center p-12" aria-label="Loading audit logs">
         <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
       </div>
       <LoadError v-else-if="loadError" :message="loadError" @retry="loadLogs" />
-      <div v-else-if="!logs.length" class="py-8 text-center text-ink-muted">No audit records found.</div>
+      <EmptyState v-else-if="!logs.length" title="No audit records found" message="Try adjusting the filters." />
       <div v-else class="overflow-x-auto">
         <table class="w-full min-w-[760px] text-left text-small">
-          <thead class="border-b border-line text-xs uppercase tracking-wide text-ink-muted">
+          <thead class="border-b border-line bg-neutral-50 text-ink-muted">
             <tr>
-              <th scope="col" class="px-3 py-3">Timestamp</th>
-              <th scope="col" class="px-3 py-3">User</th>
-              <th scope="col" class="px-3 py-3">Action type</th>
-              <th scope="col" class="px-3 py-3">Target / details</th>
-              <th scope="col" class="px-3 py-3">IP address</th>
+              <th scope="col" class="px-card py-3 font-medium">Timestamp</th>
+              <th scope="col" class="px-card py-3 font-medium">User</th>
+              <th scope="col" class="px-card py-3 font-medium">Action type</th>
+              <th scope="col" class="px-card py-3 font-medium">Target / details</th>
+              <th scope="col" class="px-card py-3 font-medium">IP address</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
             <tr v-for="log in logs" :key="log.id" class="align-top">
-              <td class="whitespace-nowrap px-3 py-3">{{ formatDateTime(log.created_at) }}</td>
-              <td class="px-3 py-3">
+              <td class="whitespace-nowrap px-card py-3">{{ formatDateTime(log.created_at) }}</td>
+              <td class="px-card py-3">
                 <p class="font-medium">{{ log.user?.name || (log.user_id === null ? 'System' : 'Unavailable account') }}</p>
                 <p class="mt-0.5 break-all text-xs text-ink-muted">{{ log.user?.username || 'No associated account' }}</p>
               </td>
-              <td class="px-3 py-3">
+              <td class="px-card py-3">
                 <span class="inline-flex rounded-full bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-700">
                   {{ log.action.replaceAll('_', ' ') }}
                 </span>
               </td>
-              <td class="px-3 py-3">
+              <td class="px-card py-3">
                 <p class="capitalize">{{ targetDescription(log) || '—' }}</p>
                 <p v-if="transferDescription(log.metadata)" class="mt-1 text-xs text-ink-muted">
                   {{ transferDescription(log.metadata) }}
                 </p>
               </td>
-              <td class="whitespace-nowrap px-3 py-3 font-mono text-xs">{{ log.ip_address || '—' }}</td>
+              <td class="whitespace-nowrap px-card py-3 font-mono text-xs">{{ log.ip_address || '—' }}</td>
             </tr>
           </tbody>
         </table>

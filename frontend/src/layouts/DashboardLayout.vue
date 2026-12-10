@@ -70,24 +70,33 @@ const navigation = computed(() => {
       { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
     )
 
-    if (auth.canApproveRequests) {
-      items.push({
-        name: 'Reports',
-        to: { name: 'reports' },
-        icon: 'chart',
-      })
+    // Order: Date Change Requests > Maintenance > Shared With Me > Reports.
+    // Staff decide Date Change Requests too.
+    if (auth.canManageTrips) {
       items.push({
         name: 'Date Change Requests',
         to: { name: 'tripModificationRequests' },
         icon: 'calendar',
         badge: notifications.pendingDateChanges,
       })
-      items.push({
-        name: 'Maintenance',
-        to: { name: 'maintenance' },
-        icon: 'wrench',
-        badge: notifications.openMaintenance,
-      })
+    }
+
+    if (auth.canApproveRequests) {
+      items.push(
+        {
+          name: 'Maintenance',
+          to: { name: 'maintenance' },
+          icon: 'wrench',
+          badge: notifications.openMaintenance,
+        },
+        {
+          name: 'Shared With Me',
+          to: { name: 'sharedWithMe' },
+          icon: 'inbox',
+          badge: notifications.unreadShares,
+        },
+        { name: 'Reports', to: { name: 'reports' }, icon: 'chart' },
+      )
     }
 
     if (auth.isSuperAdmin) {
@@ -106,6 +115,7 @@ const icons = {
   home: 'M3 10.5 12 3l9 7.5M5.5 9v11h13V9M9.5 20v-6h5v6',
   grid: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
   chart: 'M3 3v18h18M8 16v-5m5 5V6m5 10V9',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   plus: 'M12 5v14M5 12h14',
   car: 'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6M7 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',

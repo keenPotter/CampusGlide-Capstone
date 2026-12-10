@@ -43,7 +43,7 @@ class TripReportShareController extends Controller
             ->whereNull('dismissed_at')
             ->latest()
             ->orderByDesc('id')
-            ->paginate(3);
+            ->paginate(min(max((int) $request->query('per_page', 10), 1), 100));
 
         return TripReportShareResource::collection($shares);
     }
@@ -61,12 +61,18 @@ class TripReportShareController extends Controller
                     ->whereIn('role', [User::ROLE_ADMINISTRATOR, User::ROLE_SUPER_ADMIN])
                     ->where('is_active', true),
             ],
-            'filters' => ['required', 'array:date_from,date_to,status,vehicle_id,driver_id'],
+            'filters' => ['required', 'array:date_from,date_to,status,vehicle_id,driver_id,trip_type,month_from,month_to,year_from,year_to,search'],
             'filters.date_from' => ['nullable', 'date_format:Y-m-d'],
             'filters.date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:filters.date_from'],
             'filters.status' => ['nullable', 'in:scheduled,in_progress,completed,cancelled'],
             'filters.vehicle_id' => ['nullable', 'integer', 'exists:vehicles,id'],
             'filters.driver_id' => ['nullable', 'integer', 'exists:drivers,id'],
+            'filters.trip_type' => ['nullable', 'in:inclusive,exclusive'],
+            'filters.month_from' => ['nullable', 'integer', 'between:1,12'],
+            'filters.month_to' => ['nullable', 'integer', 'between:1,12'],
+            'filters.year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'filters.year_to' => ['nullable', 'integer', 'between:1900,2200'],
+            'filters.search' => ['nullable', 'string', 'max:255'],
         ]);
 
         abort_if(

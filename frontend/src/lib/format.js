@@ -153,3 +153,8 @@ export const MAINTENANCE_TYPES = [
   { value: 'tire_service', label: 'Tire service' },
   { value: 'other', label: 'Other' },
 ]
+/** One vehicle label used on every page: "Toyota Vios · AEF 6098". */
+export function vehicleLabel(vehicle) {
+  if (!vehicle) return '—'
+  return [vehicle.vehicle_model ?? vehicle.model, vehicle.plate_number].filter(Boolean).join(' · ') || '—'
+}

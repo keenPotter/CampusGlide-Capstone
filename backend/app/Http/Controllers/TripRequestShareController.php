@@ -57,7 +57,7 @@ class TripRequestShareController extends Controller
             ->whereNull('dismissed_at')
             ->latest()
             ->orderByDesc('id')
-            ->paginate(3);
+            ->paginate(min(max((int) $request->query('per_page', 10), 1), 100));
 
         return TripRequestShareResource::collection($shares);
     }

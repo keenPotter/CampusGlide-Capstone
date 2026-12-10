@@ -114,6 +114,35 @@ class Trip extends Model
             : null;
     }
 
+    /**
+     * The free gap of a trip where the driver went back to campus between drop-off and pickup:
+     * ['returning_at' => when they left the passengers, 'back_at' => back on campus (null until then),
+     *  'until' => planned pickup]. Null when the driver never reported "Returning to campus".
+     * Unlike freeUntil(), this stays filled after the pickup, so the gap can still be shown.
+     */
+    public function freeWindow(): ?array
+    {
+        if (! $this->relationLoaded('statusUpdates')) {
+            return null;
+        }
+
+        $returning = $this->statusUpdates->where('status', TripStatusUpdate::RETURNING)->last();
+        if (! $returning?->planned_pickup_at) {
+            return null;
+        }
+
+        $back = $this->statusUpdates
+            ->where('status', TripStatusUpdate::BACK_ON_CAMPUS)
+            ->filter(fn (TripStatusUpdate $update) => $update->recorded_at?->gte($returning->recorded_at))
+            ->last();
+
+        return [
+            'returning_at' => $returning->recorded_at,
+            'back_at' => $back?->recorded_at,
+            'until' => $returning->planned_pickup_at,
+        ];
+    }
+
     /** When the driver reported being back on campus (start of the free gap). */
     public function backOnCampusAt(): ?\Carbon\CarbonInterface
     {

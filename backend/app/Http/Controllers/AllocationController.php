@@ -261,10 +261,6 @@ class AllocationController extends Controller
      */
     public function update(UpdateAllocationRequest $request, Allocation $allocation)
     {
-        if ($request->user()->hasRole('staff') && $request->filled('new_date')) {
-            abort(403, 'Staff cannot approve or directly apply trip date changes.');
-        }
-
         $trip = $allocation->trip;
 
         $vehicle = $request->filled('vehicle_id') ? Vehicle::findOrFail($request->vehicle_id) : $trip->vehicle;

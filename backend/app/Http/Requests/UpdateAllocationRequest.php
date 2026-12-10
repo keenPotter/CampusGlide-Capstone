@@ -8,7 +8,8 @@ class UpdateAllocationRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('super_admin', 'administrator') ?? false;
+        // Admins and Staff can reassign a trip (vehicle, driver and date).
+        return $this->user()?->hasRole('super_admin', 'administrator', 'staff') ?? false;
     }
 
     public function rules(): array
