@@ -148,6 +148,16 @@
     @apply rounded-card border border-line bg-white p-card shadow-sm;
   }
 
+  /* Row of stat cards: two per row on phones, all on one row from laptop width. */
+  .stat-grid {
+    @apply grid grid-cols-2 gap-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none;
+  }
+
+  /* Filter dropdowns under the search box: same width on every module (four per row on laptops). */
+  .filter-grid {
+    @apply grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4;
+  }
+
   .page-header {
     @apply flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between;
   }

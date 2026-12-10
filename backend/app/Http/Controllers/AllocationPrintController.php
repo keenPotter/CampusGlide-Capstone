@@ -19,7 +19,7 @@ class AllocationPrintController extends Controller
 
     public function show(Allocation $allocation)
     {
-        $allocation->load(['trip.vehicleRequest.requester', 'trip.cancelledBy', 'vehicle', 'driver']);
+        $allocation->load(['trip.vehicleRequest.requester', 'trip.vehicle', 'trip.driver']);
         $trip = $allocation->trip;
         $vehicleRequest = $allocation->trip?->vehicleRequest;
 
@@ -27,8 +27,8 @@ class AllocationPrintController extends Controller
         if (
             ! $vehicleRequest
             || $vehicleRequest->status !== 'approved'
-            || ! $allocation->vehicle
-            || ! $allocation->driver
+            || ! $trip?->vehicle
+            || ! $trip->driver
         ) {
             abort(response()->json([
                 'message' => 'Only approved requests with a vehicle and driver assigned can be printed.',
@@ -64,13 +64,9 @@ class AllocationPrintController extends Controller
             'departure' => $this->time($vehicleRequest->departure_time),
             'dateRequested' => $requestedAt ? $requestedAt->format('F j, Y') : '',
             'timeRequested' => $requestedAt ? $requestedAt->format('g:i A') : '',
-            // Filled in by the allocation.
-            'plateNumber' => $allocation->vehicle->plate_number,
-            'driverName' => $allocation->driver->full_name,
-            'isCancelled' => $trip?->trip_status === 'cancelled',
-            'cancellationReason' => $trip?->cancellation_reason,
-            'cancelledBy' => $trip?->cancelledBy?->full_name,
-            'cancelledAt' => $trip?->cancelled_at?->format('F j, Y g:i A'),
+            // Assignment details come from the trip.
+            'plateNumber' => $trip->vehicle->plate_number,
+            'driverName' => $trip->driver->full_name,
             'chiefMotorpool' => self::CHIEF_MOTORPOOL,
             'unitHeadGsu' => self::UNIT_HEAD_GSU,
         ]);

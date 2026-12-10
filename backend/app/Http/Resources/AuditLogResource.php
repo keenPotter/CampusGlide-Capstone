@@ -12,14 +12,16 @@ class AuditLogResource extends JsonResource
         return [
             'id' => $this->id,
             'created_at' => $this->created_at?->toISOString(),
+            'user_id' => $this->user_id,
             'user' => $this->user ? [
                 'id' => $this->user->id,
                 'name' => $this->user->full_name,
-                'email' => $this->user->email,
+                'username' => $this->user->username,
             ] : null,
             'action' => $this->action,
             'target_table' => $this->target_table,
             'target_id' => $this->target_id,
+            'metadata' => $this->metadata,
             'ip_address' => $this->ip_address,
         ];
     }

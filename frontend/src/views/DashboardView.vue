@@ -1,10 +1,18 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
 import api, { errorMessage, unwrap } from '@/lib/api'
-import { formatDate, formatDateTime, formatTime, fullName, ROLE_LABELS } from '@/lib/format'
+import {
+  formatDate,
+  formatDateTime,
+  formatTime,
+  fullName,
+  requestDisplayStatus,
+  ROLE_LABELS,
+  todayIso,
+} from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -14,22 +22,24 @@ import RefreshButton from '@/components/ui/RefreshButton.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import LoadError from '@/components/ui/LoadError.vue'
-import PaginationBar from '@/components/ui/PaginationBar.vue'
+import StatCard from '@/components/ui/StatCard.vue'
 import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import DisapproveRequestModal from '@/components/requests/DisapproveRequestModal.vue'
 import VehicleRequestModal from '@/components/requests/VehicleRequestModal.vue'
+import VehicleRequestEditModal from '@/components/requests/VehicleRequestEditModal.vue'
 
 const auth = useAuthStore()
-const router = useRouter()
 const requests = useVehicleRequestStore()
 const toast = useToast()
+const hasRequestDashboard = computed(() =>
+  auth.canApproveRequests || auth.isFaculty || auth.isStaff,
+)
 
 const PAGE_SIZE = 5
 
 const loading = ref(true)
 const loadError = ref('')
 const summary = ref({ counts: {}, upcoming: [] })
-const page = ref(1)
 const search = ref('')
 const selectedRequest = ref(null)
 const detailRequest = ref(null)
@@ -37,6 +47,9 @@ const detailLoading = ref(false)
 const approving = ref(null)
 const disapproving = ref(null)
 const showNewRequest = ref(false)
+const editingRequest = ref(null)
+const driverTrips = ref([])
+const driverCounts = ref({ scheduled: 0, in_progress: 0, completed: 0 })
 
 const requestDetailRows = computed(() => {
   const request = detailRequest.value
@@ -61,11 +74,56 @@ const requestDetailRows = computed(() => {
 
 // The numbers come from the server totals, so they cover every page of requests.
 async function load(searchQuery = search.value) {
+  if (auth.isDriver) {
+    loading.value = true
+    loadError.value = ''
+    try {
+      const [scheduled, inProgress, completed] = await Promise.all(
+        ['scheduled', 'in_progress', 'completed'].map((status) =>
+          api.get('/my-trips', { params: { status, per_page: 100 } }),
+        ),
+      )
+
+      const total = (response) =>
+        Number(response.data?.meta?.total ?? response.data?.data?.length ?? 0)
+      const rows = (response) =>
+        Array.isArray(response.data?.data) ? response.data.data : []
+      const today = todayIso()
+
+      driverCounts.value = {
+        scheduled: total(scheduled),
+        in_progress: total(inProgress),
+        completed: total(completed),
+      }
+      driverTrips.value = [...rows(scheduled), ...rows(inProgress)]
+        .filter((trip) =>
+          (trip.trip_end_date || trip.trip_date || trip.vehicle_request?.trip_end_date || trip.vehicle_request?.trip_date) >= today,
+        )
+        .sort((a, b) =>
+          String(a.trip_date || a.vehicle_request?.trip_date || '').localeCompare(
+            String(b.trip_date || b.vehicle_request?.trip_date || ''),
+          ) || Number(a.id) - Number(b.id),
+        )
+        .slice(0, PAGE_SIZE)
+    } catch (error) {
+      loadError.value = errorMessage(error, 'Unable to load the dashboard.')
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+
+  if (!hasRequestDashboard.value) {
+    summary.value = { counts: {}, upcoming: [] }
+    loading.value = false
+    return
+  }
+
   loading.value = true
   loadError.value = ''
 
   try {
-    summary.value = await requests.fetchSummary(searchQuery, auth.isStaff)
+    summary.value = await requests.fetchSummary(searchQuery)
   } catch (error) {
     loadError.value = errorMessage(error, 'Unable to load the dashboard.')
   } finally {
@@ -84,11 +142,12 @@ const stats = computed(() => {
   ]
 })
 
-const tones = {
-  primary: 'bg-primary-50 text-primary-700',
-  secondary: 'bg-secondary-50 text-secondary-700',
-  danger: 'bg-red-50 text-red-700',
-}
+const driverStats = computed(() => [
+  { label: 'Scheduled Trips', value: driverCounts.value.scheduled, tone: 'secondary' },
+  { label: 'Trips In Progress', value: driverCounts.value.in_progress, tone: 'primary' },
+  { label: 'Completed Trips', value: driverCounts.value.completed, tone: 'primary' },
+])
+
 
 const upcoming = computed(() => summary.value.upcoming ?? [])
 const filteredUpcoming = computed(() => {
@@ -103,22 +162,9 @@ const filteredUpcoming = computed(() => {
   )
 })
 
-/* ================= PAGINATION ================= */
-
-const pageCount = computed(() => Math.max(1, Math.ceil(filteredUpcoming.value.length / PAGE_SIZE)))
-
-const pagedUpcoming = computed(() =>
-  filteredUpcoming.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
-)
-
-const paginationMeta = computed(() => ({
-  current_page: page.value,
-  last_page: pageCount.value,
-  total: filteredUpcoming.value.length,
-}))
+const previewUpcoming = computed(() => filteredUpcoming.value.slice(0, PAGE_SIZE))
 
 watch(search, (_, __, onCleanup) => {
-  page.value = 1
   const timeout = setTimeout(() => load(), 250)
   onCleanup(() => clearTimeout(timeout))
 })
@@ -170,7 +216,12 @@ async function onDisapproved() {
 function editSelectedRequest() {
   const request = detailRequest.value
   closeRequest()
-  if (request) router.push({ name: 'requests.edit', params: { id: request.id } })
+  if (request) editingRequest.value = request
+}
+
+async function onRequestUpdated() {
+  editingRequest.value = null
+  await load()
 }
 
 async function onRequestSubmitted() {
@@ -178,10 +229,6 @@ async function onRequestSubmitted() {
   await load()
 }
 
-// If the list gets shorter (for example after a reload), stay on a page that exists.
-watch(pageCount, (count) => {
-  if (page.value > count) page.value = count
-})
 </script>
 
 <template>
@@ -191,40 +238,37 @@ watch(pageCount, (count) => {
       <div class="page-header-copy">
         <h1 class="text-page-title">Hello, {{ auth.user?.first_name }}</h1>
         <p class="mt-1 text-small text-ink-muted">
-          Signed in as {{ ROLE_LABELS[auth.role] ?? auth.role }}
+          {{ ROLE_LABELS[auth.role] ?? auth.role }}
         </p>
       </div>
       <div class="page-actions">
         <RefreshButton :loading="loading" label="Refresh dashboard" @click="load" />
+        <BaseButton v-if="auth.isFaculty" size="sm" @click="showNewRequest = true">
+          New request
+        </BaseButton>
       </div>
-    </div>
-
-    <div v-if="auth.isFaculty" class="flex justify-end">
-      <BaseButton @click="showNewRequest = true">
-        New request
-      </BaseButton>
     </div>
 
     <LoadError :message="loadError" @retry="load" />
 
     <!-- Stats Grid -->
-    <div class="responsive-grid">
-      <div v-for="stat in stats" :key="stat.label" class="stat-card">
-        <span
-          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
-          :class="tones[stat.tone]"
-        >
-          {{ stat.label }}
-        </span>
-        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
-      </div>
+    <div v-if="hasRequestDashboard" class="stat-grid">
+      <StatCard v-for="stat in stats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
+    </div>
+
+    <div v-if="auth.isDriver" class="stat-grid">
+      <StatCard v-for="stat in driverStats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
 
     <!-- Upcoming Trips Card -->
-    <BaseCard title="Upcoming vehicle requests" subtitle="Vehicle requests ordered by requested trip date. Approval does not mean a trip has been scheduled." :padded="false">
+    <BaseCard
+      v-if="hasRequestDashboard"
+      title="Upcoming vehicle requests"
+      subtitle="View requests by trip date."
+      :padded="false"
+    >
       <template #actions>
         <RouterLink
-          v-if="!auth.isStaff"
           :to="{ name: 'requests.index' }"
           class="text-small font-medium text-primary hover:underline"
         >
@@ -247,7 +291,7 @@ watch(pageCount, (count) => {
       />
 
       <ul v-else class="flex flex-col divide-y divide-line">
-        <li v-for="request in pagedUpcoming" :key="request.id">
+        <li v-for="request in previewUpcoming" :key="request.id">
           <button
             type="button"
             class="flex w-full flex-col gap-2 px-card py-3 text-left transition-colors hover:bg-neutral-50 hover:filter-none"
@@ -255,7 +299,7 @@ watch(pageCount, (count) => {
           >
             <div class="flex w-full flex-wrap items-start justify-between gap-2">
               <span class="min-w-0 flex-1 break-words text-body font-medium text-ink">{{ request.destination }}</span>
-              <StatusBadge :status="request.status" class="shrink-0" />
+              <StatusBadge :status="requestDisplayStatus(request)" class="shrink-0" />
             </div>
             <span class="text-small text-ink-muted">
               {{ formatDate(request.trip_date) }} · {{ formatTime(request.departure_time) }}
@@ -265,11 +309,70 @@ watch(pageCount, (count) => {
         </li>
       </ul>
 
-      <PaginationBar
-        v-if="!loading && filteredUpcoming.length > PAGE_SIZE"
-        :meta="paginationMeta"
-        @change="(value) => (page = value)"
+    </BaseCard>
+
+    <BaseCard
+      v-if="auth.isDriver"
+      title="Upcoming trips"
+      subtitle="Trips currently assigned to you."
+      :padded="false"
+    >
+      <template #actions>
+        <RouterLink
+          :to="{ name: 'myTrips' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          View all
+        </RouterLink>
+      </template>
+
+      <div v-if="loading" class="flex justify-center p-12">
+        <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
+      </div>
+
+      <EmptyState
+        v-else-if="!driverTrips.length"
+        title="No upcoming trips"
+        message="Trips assigned to you will appear here."
       />
+
+      <ul v-else class="flex flex-col divide-y divide-line">
+        <li v-for="trip in driverTrips" :key="trip.id">
+          <RouterLink
+            :to="{ name: 'myTrips' }"
+            class="flex w-full flex-col gap-2 px-card py-3 text-left transition-colors hover:bg-neutral-50"
+          >
+            <div class="flex w-full flex-wrap items-start justify-between gap-2">
+              <span class="min-w-0 flex-1 break-words text-body font-medium text-ink">
+                {{ trip.destination }}
+              </span>
+              <StatusBadge :status="trip.trip_status" class="shrink-0" />
+            </div>
+            <span class="text-small text-ink-muted">
+              {{ formatDate(trip.trip_date) }}<template v-if="trip.departure_time"> · {{ formatTime(trip.departure_time) }}</template>
+            </span>
+            <span class="text-small text-ink-muted">{{ trip.purpose || '—' }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </BaseCard>
+
+    <BaseCard v-else-if="!hasRequestDashboard && !auth.isDriver" title="Motorpool dashboard" subtitle="Quick access to your operational workspace.">
+      <div class="flex flex-wrap gap-3">
+        <RouterLink
+          :to="{ name: auth.isDriver ? 'myTrips' : 'allocations' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          {{ auth.isDriver ? 'View my trips' : 'Open allocations' }}
+        </RouterLink>
+        <RouterLink
+          v-if="!auth.isDriver"
+          :to="{ name: 'tripSchedule' }"
+          class="text-small font-medium text-primary hover:underline"
+        >
+          View trip schedule
+        </RouterLink>
+      </div>
     </BaseCard>
 
     <BaseModal
@@ -284,7 +387,7 @@ watch(pageCount, (count) => {
 
       <template v-else-if="detailRequest">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <StatusBadge :status="detailRequest.status" />
+          <StatusBadge :status="requestDisplayStatus(detailRequest)" />
         </div>
         <div
           v-if="detailRequest.disapproval_reason"
@@ -321,7 +424,7 @@ watch(pageCount, (count) => {
         >
           Edit
         </BaseButton>
-        <template v-if="auth.isAdministrator && detailRequest?.status === 'pending'">
+        <template v-if="auth.canApproveRequests && detailRequest?.status === 'pending'">
           <BaseButton @click="openApprove(detailRequest)">Approve</BaseButton>
           <BaseButton variant="outline" @click="openDisapprove(detailRequest)">Disapprove</BaseButton>
         </template>
@@ -338,6 +441,11 @@ watch(pageCount, (count) => {
       :open="showNewRequest"
       @close="showNewRequest = false"
       @submitted="onRequestSubmitted"
+    />
+    <VehicleRequestEditModal
+      :request="editingRequest"
+      @close="editingRequest = null"
+      @saved="onRequestUpdated"
     />
   </div>
 </template>

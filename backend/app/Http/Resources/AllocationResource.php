@@ -27,9 +27,14 @@ class AllocationResource extends JsonResource
                 'estimated_return_time' => $trip?->estimated_return_time,
                 'destination' => $trip?->destination,
                 'purpose' => $trip?->purpose,
-                'cancellation_reason' => $trip?->cancellation_reason,
-                'cancelled_by' => $trip?->cancelledBy?->full_name,
-                'cancelled_at' => $trip?->cancelled_at?->toIso8601String(),
+                'status' => $trip?->trip_status,
+                // Live driver status (departed, arrived, back on campus, ...).
+                ...($trip ? array_intersect_key(
+                    \App\Http\Resources\TripResource::driverStatus($trip),
+                    array_flip(['driver_status', 'free_until', 'next_statuses'])
+                ) : []),
+                // Shared ride: shareable flag, route, seats left and riders.
+                ...($trip ? \App\Http\Resources\TripResource::sharing($trip) : []),
             ],
             'vehicle_request' => [
                 'id' => $vehicleRequest?->id,
@@ -46,17 +51,17 @@ class AllocationResource extends JsonResource
                 'number_of_passengers' => $vehicleRequest?->number_of_passengers,
             ],
             'vehicle' => [
-                'id' => $this->vehicle?->id,
-                'plate_number' => $this->vehicle?->plate_number,
-                'vehicle_model' => $this->vehicle?->vehicle_model,
-                'capacity' => $this->vehicle?->capacity,
+                'id' => $trip?->vehicle?->id,
+                'plate_number' => $trip?->vehicle?->plate_number,
+                'vehicle_model' => $trip?->vehicle?->vehicle_model,
+                'capacity' => $trip?->vehicle?->capacity,
             ],
-            // A driver is a record only (no login): name, contact number and license.
+            // Trips reference fleet driver profiles; login accounts are separate.
             'driver' => [
-                'id' => $this->driver?->id,
-                'name' => $this->driver?->full_name,
-                'contact_number' => $this->driver?->contact_number,
-                'license_number' => $this->driver?->license_number,
+                'id' => $trip?->driver?->id,
+                'name' => $trip?->driver?->full_name,
+                'contact_number' => $trip?->driver?->contact_number,
+                'license_number' => $trip?->driver?->license_number,
             ],
             'allocated_by' => $this->allocatedBy?->full_name,
             'allocation_date' => $this->allocation_date,

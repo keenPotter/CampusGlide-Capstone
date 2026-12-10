@@ -26,7 +26,7 @@ function monthShort(date) {
   return date.toLocaleString('en-PH', { month: 'short' })
 }
 
-export function useTripSchedule() {
+export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
   const PAGE_SIZE = 10
   const currentView = ref('month')
   const currentTripType = ref('inclusive')
@@ -39,8 +39,8 @@ export function useTripSchedule() {
   const activeDateLabel = ref('')
   const listSearch = ref('')
   const listStatus = ref('')
-  const listMonth = ref('')
-  const listYear = ref('')
+  const listVehicle = ref('')
+  const listDriver = ref('')
   const listPage = ref(1)
   const tripListItems = ref([])
   const tripListMeta = ref({ current_page: 1, last_page: 1, total: 0 })
@@ -59,22 +59,10 @@ export function useTripSchedule() {
     loading.value = true
     loadError.value = ''
     try {
-      const [{ data: payload }, { data: viewPayload }] = await Promise.all([
-        api.get('/trips'),
+      const [trips, { data: viewPayload }] = await Promise.all([
+        fetchAllTrips(),
         api.get('/trip-views'),
       ])
-      const rows = Array.isArray(payload)
-        ? payload
-        : Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload?.trips)
-            ? payload.trips
-            : null
-
-      if (!rows) {
-        loadError.value = 'The trips API returned an unexpected response format.'
-        return
-      }
       if (!Array.isArray(viewPayload?.trip_ids)) {
         loadError.value = 'The trip views API returned an unexpected response format.'
         return
@@ -82,10 +70,33 @@ export function useTripSchedule() {
 
       viewedIds.value = viewPayload.trip_ids.map(Number)
 
-      scheduledTrips.value = rows.map((trip) => ({
+      const normalizeTrip = (trip) => ({
         ...trip,
         vehicle_request: trip?.vehicle_request || trip?.vehicleRequest || null,
-      }))
+      })
+      const normalizedTrips = trips.map(normalizeTrip)
+      const refreshedById = new Map(normalizedTrips.map((trip) => [Number(trip.id), trip]))
+      scheduledTrips.value = normalizedTrips
+      activeTrips.value = activeTrips.value.map(
+        (trip) => refreshedById.get(Number(trip.id)) || trip,
+      )
+
+      const activeTripId = Number(activeTrip.value?.id)
+      if (activeTripId) {
+        const refreshedActiveTrip = refreshedById.get(activeTripId)
+        if (refreshedActiveTrip) {
+          activeTrip.value = refreshedActiveTrip
+        } else if (tripsEndpoint === '/trips') {
+          const { data: payload } = await api.get(`/trips/${activeTripId}`)
+          const detailTrip = normalizeTrip(payload?.data ?? payload)
+          if (Number(detailTrip?.id) === activeTripId) {
+            activeTrip.value = detailTrip
+            activeTrips.value = activeTrips.value.map((trip) =>
+              Number(trip.id) === activeTripId ? detailTrip : trip,
+            )
+          }
+        }
+      }
 
       const invalidTypeTrips = scheduledTrips.value.filter((trip) => !tripType(trip))
       if (invalidTypeTrips.length) {
@@ -100,6 +111,39 @@ export function useTripSchedule() {
     } finally {
       loading.value = false
     }
+  }
+
+  async function fetchAllTrips() {
+    const pageSize = 100
+    const trips = []
+    let page = 1
+    let lastPage = 1
+
+    do {
+      const { data: payload } = await api.get(tripsEndpoint, {
+        params: { page, per_page: pageSize },
+      })
+      const rows = Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.trips)
+            ? payload.trips
+            : null
+
+      if (!rows) {
+        throw new Error('The trips API returned an unexpected response format.')
+      }
+
+      trips.push(...rows)
+      lastPage = Number(payload?.meta?.last_page ?? 1)
+      if (!Number.isInteger(lastPage) || lastPage < page) {
+        throw new Error('The trips API returned invalid pagination metadata.')
+      }
+      page += 1
+    } while (page <= lastPage)
+
+    return trips
   }
 
   const filteredTrips = computed(() =>
@@ -123,9 +167,8 @@ export function useTripSchedule() {
   )
 
   const scheduledTripList = computed(() =>
-    [...filteredTrips.value].sort(
-      (a, b) => parseDate(getTripStartDate(a)) - parseDate(getTripStartDate(b)),
-    ),
+    // Newest first (higher id = created later).
+    [...filteredTrips.value].sort((a, b) => Number(b.id) - Number(a.id)),
   )
 
   async function fetchTripList() {
@@ -133,15 +176,15 @@ export function useTripSchedule() {
     tripListError.value = ''
 
     try {
-      const { data } = await api.get('/trips', {
+      const { data } = await api.get(tripsEndpoint, {
         params: {
           per_page: PAGE_SIZE,
           page: listPage.value,
           trip_type: currentTripType.value,
           status: listStatus.value || undefined,
-          month: listMonth.value || undefined,
-          year: listYear.value || undefined,
           search: listSearch.value.trim() || undefined,
+          vehicle_id: listVehicle.value || undefined,
+          driver_id: listDriver.value || undefined,
         },
       })
 
@@ -157,7 +200,7 @@ export function useTripSchedule() {
     }
   }
 
-  watch([currentView, currentTripType, listSearch, listStatus, listMonth, listYear], () => {
+  watch([currentView, currentTripType, listSearch, listStatus, listVehicle, listDriver], () => {
     if (listPage.value !== 1) {
       listPage.value = 1
     } else if (currentView.value === 'list') {
@@ -361,8 +404,8 @@ export function useTripSchedule() {
     scheduledTripList,
     listSearch,
     listStatus,
-    listMonth,
-    listYear,
+    listVehicle,
+    listDriver,
     tripListItems,
     tripListMeta,
     tripListLoading,

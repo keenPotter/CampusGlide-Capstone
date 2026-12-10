@@ -4,12 +4,15 @@ import { useAllocations } from '@/composables/useAllocations'
 import { useToast } from '@/composables/useToast'
 import { useNotificationStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
-import api, { errorMessage, validationErrors } from '@/lib/api'
-import { formatDate, formatDateTime } from '@/lib/format'
+import {
+  formatDate,
+  requestDisplayStatus,
+  TRIP_TYPE_DESCRIPTIONS,
+  vehicleLabel,
+} from '@/lib/format'
 import {
   allocationStatusLabel,
   canPrint,
-  canCancel,
   canReassign,
   passengerText,
   requestNumber,
@@ -21,32 +24,37 @@ import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
-import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import LoadError from '@/components/ui/LoadError.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
+import StatCard from '@/components/ui/StatCard.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
 import AllocationModal from '@/components/allocations/AllocationModal.vue'
-import ConflictModal from '@/components/allocations/ConflictModal.vue'
-import DateChangeDecisionModal from '@/components/allocations/DateChangeDecisionModal.vue'
+import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.vue'
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
-import RescheduleRequestCard from '@/components/allocations/RescheduleRequestCard.vue'
+import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
+import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
+import TripSharingModal from '@/components/allocations/TripSharingModal.vue'
+import RoutesModal from '@/components/allocations/RoutesModal.vue'
+import { Pencil } from 'lucide-vue-next'
 
 // The allocation page for administrators.
 // New allocations are made when a vehicle request is approved (Vehicle Requests page).
 const toast = useToast()
 const notifications = useNotificationStore()
 const auth = useAuthStore()
+const canManageFleet = computed(() => auth.isSuperAdmin)
 
 const {
+  allocations,
   admins,
+  approvedRequests,
   loading,
   loadError,
   counts,
-  pendingDateChanges,
   pendingByAllocation,
   conflicts,
   conflictedAllocations,
@@ -56,55 +64,95 @@ const {
   summaryRows,
   load,
   addVehicle,
-  addDriver,
+  updateVehicle,
+  removeVehicles,
+  activeAllocations,
 } = useAllocations()
 
 const PAGE_SIZE = 10
-const DATE_CHANGE_PAGE_SIZE = 10
 
+// Same filters as the other work pages: search, trip type, status, vehicle, driver.
 const search = ref('')
 const typeFilter = ref('')
 const statusFilter = ref('')
-const monthFilter = ref('') // '' = all months, '01' to '12'
-const yearFilter = ref('') // '' = all years, for example '2026'
+const vehicleFilter = ref('')
+const driverFilter = ref('')
 const page = ref(1)
-const dateChangePage = ref(1)
 
+// Trip requests shared by other administrators are on the Shared With Me page.
 const modalOpen = ref(false)
 const editing = ref(null)
 const viewTarget = ref(null)
-// Conflicts found when a date change request was approved (vehicle and driver together).
-const pageConflicts = ref([])
 const printTarget = ref(null)
-const printNotice = ref('')
+const assigningRequest = ref(null)
+
+// Shared ride window: the allocation while open. Routes window: Admins only.
+const sharingTarget = ref(null)
+const routesOpen = ref(false)
+const sharingRef = ref(null)
+
+// Sharing applies to trips that have not finished yet.
+function canShare(allocation) {
+  return auth.isAdministratorOrStaff && ['scheduled', 'in_progress'].includes(allocation?.status)
+}
+
+function ridersOf(allocation) {
+  return allocation?.trip?.sharing?.riders ?? []
+}
+
+function riderSeats(allocation) {
+  return ridersOf(allocation).reduce((sum, rider) => sum + (Number(rider.number_of_passengers) || 0), 0)
+}
+
+// Removing a rider puts its request back in the approved list, so the page data is reloaded.
+async function onSharingSaved(updated, { keepOpen = false } = {}) {
+  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
+  if (keepOpen) {
+    sharingTarget.value = updated
+    toast.success('Rider removed.')
+  } else {
+    sharingTarget.value = null
+    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
+  }
+  await reload()
+}
+
+function onRoutesChanged() {
+  sharingRef.value?.loadRoutes()
+}
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
 
-// The faculty date change request the administrator is deciding on.
-const decisionItem = ref(null)
-const decisionAction = ref('')
-const cancelTarget = ref(null)
-const cancelReason = ref('')
-const cancelError = ref('')
-const cancelling = ref(false)
+// Edit window: { kind, item } while open.
+const editTarget = ref(null)
+// 'vehicle' or 'driver' while the "Remove" window is open.
+const removeKind = ref('')
 
-const tones = {
-  primary: 'bg-primary-50 text-primary-700',
-  secondary: 'bg-secondary-50 text-secondary-700',
-  danger: 'bg-red-50 text-red-700',
-}
+// Vehicles and drivers on a scheduled or ongoing trip cannot be removed.
+const busyIds = computed(() => {
+  const ids = { vehicle: new Set(), driver: new Set() }
+  activeAllocations.value.forEach((allocation) => {
+    if (allocation.vehicle?.id) ids.vehicle.add(allocation.vehicle.id)
+    if (allocation.driver?.id) ids.driver.add(allocation.driver.id)
+  })
+  return ids
+})
 
 const stats = computed(() => [
   { label: 'Scheduled trips', value: counts.value.scheduled, tone: 'primary' },
   { label: 'Ongoing trips', value: counts.value.in_progress, tone: 'secondary' },
   { label: 'Completed trips', value: counts.value.completed, tone: 'primary' },
-  { label: 'Cancelled trips', value: counts.value.cancelled, tone: 'danger' },
 ])
 
 // Availability is for today.
-const dotClass = { green: 'bg-primary', orange: 'bg-secondary', red: 'bg-red-500' }
-const dotLabel = { green: 'Available', orange: 'Scheduled today', red: 'On a trip now' }
+const dotClass = { green: 'bg-primary', orange: 'bg-secondary', red: 'bg-red-500', grey: 'bg-neutral-400' }
+const dotLabel = {
+  green: 'Available',
+  orange: 'Scheduled today',
+  red: 'On a trip now',
+  grey: 'Under maintenance',
+}
 
 const kindLabel = {
   allocation: 'Trip',
@@ -117,37 +165,16 @@ const resolvableConflict = computed(() =>
 
 /* ================= SUMMARY ================= */
 
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-]
-
-const monthOptions = MONTHS.map((name, index) => ({
-  value: String(index + 1).padStart(2, '0'),
-  label: name,
-}))
-
-// Years that have a trip. The current year is always there.
-const yearOptions = computed(() => {
-  const years = new Set([String(new Date().getFullYear())])
-
-  summaryRows.value.forEach((row) => {
-    const year = String(row.date ?? '').slice(0, 4)
-    if (/^\d{4}$/.test(year)) years.add(year)
-  })
-
-  return [...years].sort((a, b) => b.localeCompare(a)).map((year) => ({ value: year, label: year }))
-})
-
-// Rows that match the Month and Year filters (the trip date is YYYY-MM-DD).
-const dateRows = computed(() =>
-  summaryRows.value.filter((row) => {
-    const date = String(row.date ?? '')
-    if (yearFilter.value && date.slice(0, 4) !== yearFilter.value) return false
-    if (monthFilter.value && date.slice(5, 7) !== monthFilter.value) return false
-    return true
-  }),
+// Same vehicle list and labels as every other page.
+const vehicleOptions = computed(() =>
+  vehicleList.value.map((vehicle) => ({ value: String(vehicle.id), label: vehicleLabel(vehicle) })),
 )
+const driverOptions = computed(() =>
+  driverList.value.map((driver) => ({ value: String(driver.id), label: driver.name })),
+)
+
+// Trip history by month and year is on the Reports page.
+const dateRows = summaryRows
 
 function countOf(type) {
   return dateRows.value.filter((row) => row.tripType === type).length
@@ -155,8 +182,16 @@ function countOf(type) {
 
 const typeOptions = computed(() => [
   { value: '', label: `All (${dateRows.value.length})` },
-  { value: 'inclusive', label: `Inclusive (${countOf('inclusive')})`, dot: 'bg-primary' },
-  { value: 'exclusive', label: `Exclusive (${countOf('exclusive')})`, dot: 'bg-secondary' },
+  {
+    value: 'inclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.inclusive} (${countOf('inclusive')})`,
+    dot: 'bg-primary',
+  },
+  {
+    value: 'exclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.exclusive} (${countOf('exclusive')})`,
+    dot: 'bg-secondary',
+  },
 ])
 
 const statusOptions = computed(() => {
@@ -167,7 +202,6 @@ const statusOptions = computed(() => {
     { value: 'scheduled', label: `Scheduled (${countOfStatus('scheduled')})` },
     { value: 'in_progress', label: `Ongoing (${countOfStatus('in_progress')})` },
     { value: 'completed', label: `Completed (${countOfStatus('completed')})` },
-    { value: 'cancelled', label: `Cancelled (${countOfStatus('cancelled')})` },
   ]
 })
 
@@ -179,6 +213,8 @@ const visibleRows = computed(() => {
   return dateRows.value.filter((row) => {
     if (typeFilter.value && row.tripType !== typeFilter.value) return false
     if (statusFilter.value && row.allocation.status !== statusFilter.value) return false
+    if (vehicleFilter.value && String(row.allocation?.vehicle?.id) !== vehicleFilter.value) return false
+    if (driverFilter.value && String(row.allocation?.driver?.id) !== driverFilter.value) return false
     if (!query) return true
 
     const item = row.allocation
@@ -191,8 +227,6 @@ const visibleRows = computed(() => {
       item?.driver?.name,
       item?.vehicle?.plate_number,
       item?.vehicle?.vehicle_model,
-      item?.trip?.cancellation_reason,
-      item?.trip?.cancelled_by,
     ]
       .join(' ')
       .toLowerCase()
@@ -208,19 +242,6 @@ const pageRows = computed(() =>
   visibleRows.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
 )
 
-const dateChangePages = computed(() => Math.max(1, Math.ceil(pendingDateChanges.value.length / DATE_CHANGE_PAGE_SIZE)))
-const pagedDateChanges = computed(() =>
-  pendingDateChanges.value.slice(
-    (dateChangePage.value - 1) * DATE_CHANGE_PAGE_SIZE,
-    dateChangePage.value * DATE_CHANGE_PAGE_SIZE,
-  ),
-)
-const dateChangePaginationMeta = computed(() => ({
-  current_page: dateChangePage.value,
-  last_page: dateChangePages.value,
-  total: pendingDateChanges.value.length,
-}))
-
 const paginationMeta = computed(() => ({
   current_page: page.value,
   last_page: pageCount.value,
@@ -228,17 +249,19 @@ const paginationMeta = computed(() => ({
 }))
 
 // Go back to the first page when the search or filter changes.
-watch([search, typeFilter, statusFilter, monthFilter, yearFilter], () => {
+const hasFilters = computed(() =>
+  Boolean(
+    search.value || typeFilter.value || statusFilter.value || vehicleFilter.value || driverFilter.value,
+  ),
+)
+
+watch([search, typeFilter, statusFilter, vehicleFilter, driverFilter], () => {
   page.value = 1
 })
 
 // If the list gets shorter (for example after a reload), stay on a page that exists.
 watch(pageCount, (count) => {
   if (page.value > count) page.value = count
-})
-
-watch(dateChangePages, (count) => {
-  if (dateChangePage.value > count) dateChangePage.value = count
 })
 
 /* ================= ACTIONS ================= */
@@ -260,8 +283,14 @@ async function onSaved() {
   toast.success('Allocation updated.')
 }
 
-function openPrint(allocation, notice = '') {
-  printNotice.value = notice
+async function onAssigned() {
+  const request = assigningRequest.value
+  assigningRequest.value = null
+  await reload()
+  toast.success(`Request #${request.id} scheduled.`)
+}
+
+function openPrint(allocation) {
   printTarget.value = allocation
 }
 
@@ -281,75 +310,25 @@ function onRowClick(event, row) {
   if (row.allocation) openView(row)
 }
 
-function onQuickAdded({ kind, item }) {
-  if (kind === 'driver') {
-    addDriver(item)
-    toast.success('Driver added.')
-  } else {
-    addVehicle(item)
-    toast.success('Vehicle added.')
-  }
+// Vehicles only; drivers are managed with their Driver accounts on the Users page.
+function onQuickAdded({ item }) {
+  addVehicle(item)
+  toast.success('Vehicle added.')
   quickAdd.value = ''
 }
 
-function decide(item, action) {
-  decisionItem.value = item
-  decisionAction.value = action
+function onResourceUpdated({ item }) {
+  updateVehicle(item)
+  toast.success('Vehicle updated.')
+  editTarget.value = null
 }
 
-function closeDecision() {
-  decisionItem.value = null
-  decisionAction.value = ''
+function onResourcesRemoved({ ids }) {
+  removeVehicles(ids)
+  toast.success(`${ids.length} vehicle${ids.length === 1 ? '' : 's'} removed.`)
+  removeKind.value = ''
 }
 
-async function onDecided(message) {
-  closeDecision()
-  await reload()
-  toast.success(message)
-}
-
-// The requested date is already booked: close the decision window and show the conflicts.
-function onDecisionConflict(found) {
-  closeDecision()
-  pageConflicts.value = found
-}
-
-function openCancel(allocation) {
-  cancelTarget.value = allocation
-  cancelReason.value = ''
-  cancelError.value = ''
-}
-
-function closeCancel() {
-  cancelTarget.value = null
-  cancelReason.value = ''
-  cancelError.value = ''
-}
-
-async function confirmCancel() {
-  if (!cancelTarget.value || cancelling.value) return
-
-  cancelError.value = ''
-  const reason = cancelReason.value.trim()
-  if (!reason) {
-    cancelError.value = 'Please provide a cancellation reason.'
-    return
-  }
-
-  cancelling.value = true
-  try {
-    await api.post(`/allocations/${cancelTarget.value.id}/cancel`, { reason })
-    closeCancel()
-    await reload()
-    toast.success('Trip cancelled.')
-  } catch (error) {
-    const errors = validationErrors(error)
-    cancelError.value =
-      errors.reason ?? errors.status ?? errorMessage(error, 'Unable to cancel this trip.')
-  } finally {
-    cancelling.value = false
-  }
-}
 </script>
 
 <template>
@@ -360,18 +339,42 @@ async function confirmCancel() {
         <h1 class="text-page-title">Vehicle-Driver Allocation</h1>
         <p class="mt-1 text-small text-ink-muted">
           {{
-            auth.isAdministrator
-              ? 'Manage scheduled, ongoing, completed, and cancelled trips.'
-              : 'View scheduled, ongoing, completed, and cancelled trips.'
+            auth.isAdministratorOrStaff
+              ? 'Manage scheduled, ongoing, and completed trips.'
+              : 'View scheduled, ongoing, and completed trips.'
           }}
         </p>
       </div>
       <div class="page-actions">
+        <BaseButton v-if="auth.isAdmin" size="sm" variant="outline" @click="routesOpen = true">Routes</BaseButton>
         <RefreshButton :loading="loading" label="Refresh allocations" @click="reload" />
       </div>
     </div>
 
     <LoadError :message="loadError" @retry="reload" />
+
+    <BaseCard
+      v-if="auth.isAdministratorOrStaff && approvedRequests.length"
+      title="Approved requests awaiting allocation"
+      subtitle="Assign an available vehicle and driver to an approved request."
+      :padded="false"
+    >
+      <ul class="divide-y divide-line">
+        <li
+          v-for="request in approvedRequests"
+          :key="request.id"
+          class="flex flex-col gap-3 p-card sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div class="min-w-0">
+            <p class="font-medium">{{ request.destination || 'Destination not specified' }}</p>
+            <p class="text-small text-ink-muted">
+              {{ formatDate(request.trip_date) }} · {{ request.requester_name || 'Requester unavailable' }}
+            </p>
+          </div>
+          <BaseButton size="sm" @click="assigningRequest = request">Allocate trip</BaseButton>
+        </li>
+      </ul>
+    </BaseCard>
 
     <!-- Conflict banner -->
     <div
@@ -383,13 +386,13 @@ async function confirmCancel() {
         {{ conflictTexts.length }} conflict{{ conflictTexts.length > 1 ? 's' : '' }} detected:
         {{ conflictTexts.join(' · ') }}.
         {{
-          auth.isAdministrator
+          auth.canManageTrips
             ? 'Please resolve before confirming the schedule.'
             : 'Please contact an administrator to resolve this conflict.'
         }}
       </p>
       <BaseButton
-        v-if="auth.isAdministrator && resolvableConflict"
+        v-if="auth.canManageTrips && resolvableConflict"
         size="sm"
         variant="outline"
         @click="openEdit(resolvableConflict)"
@@ -402,20 +405,36 @@ async function confirmCancel() {
     <div class="grid grid-cols-1 gap-page lg:grid-cols-2">
       <BaseCard title="Vehicles" subtitle="Availability today" :padded="false">
         <template #actions>
-          <BaseButton v-if="auth.isAdministrator" size="sm" @click="quickAdd = 'vehicle'">
-            + Add vehicle
-          </BaseButton>
+          <div v-if="canManageFleet" class="flex flex-wrap gap-2">
+            <BaseButton
+              size="sm"
+              variant="outline"
+              :disabled="!vehicleList.length"
+              @click="removeKind = 'vehicle'"
+            >
+              Remove
+            </BaseButton>
+            <BaseButton size="sm" @click="quickAdd = 'vehicle'">+ Add vehicle</BaseButton>
+          </div>
         </template>
 
         <EmptyState v-if="!loading && !vehicleList.length" title="No vehicles found" />
         <ul v-else class="max-h-80 divide-y divide-line overflow-y-auto">
           <li v-for="item in vehicleList" :key="item.id" class="flex items-center gap-3 px-card py-3">
             <div class="min-w-0 flex-1">
-              <p class="truncate text-small font-medium text-ink">
-                {{ item.vehicle_model }} · {{ item.plate_number }}
-              </p>
+              <p class="truncate text-small font-medium text-ink">{{ vehicleLabel(item) }}</p>
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
+            <button
+              v-if="canManageFleet"
+              type="button"
+              class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
+              :title="`Edit ${item.plate_number}`"
+              :aria-label="`Edit ${item.plate_number}`"
+              @click="editTarget = { kind: 'vehicle', item }"
+            >
+              <Pencil class="h-4 w-4" />
+            </button>
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
@@ -427,10 +446,11 @@ async function confirmCancel() {
       </BaseCard>
 
       <BaseCard title="Drivers" subtitle="Availability today" :padded="false">
-        <template #actions>
-          <BaseButton v-if="auth.isAdministrator" size="sm" @click="quickAdd = 'driver'">
-            + Add driver
-          </BaseButton>
+        <!-- Display only: drivers are added, edited and deactivated with their Driver accounts on the Users page. -->
+        <template v-if="canManageFleet" #actions>
+          <RouterLink :to="{ name: 'users.index' }" class="text-small font-medium text-primary hover:underline">
+            Manage in Users
+          </RouterLink>
         </template>
 
         <EmptyState v-if="!loading && !driverList.length" title="No drivers found" />
@@ -460,82 +480,26 @@ async function confirmCancel() {
       </span>
     </p>
 
-    <!-- Date change requests from faculty -->
-    <BaseCard
-      v-if="loading || pendingDateChanges.length"
-      title="Date change requests"
-      :subtitle="
-        auth.isAdministrator
-          ? `${pendingDateChanges.length} waiting for your decision`
-          : `${pendingDateChanges.length} requests · read-only`
-      "
-    >
-      <div v-if="loading" class="flex justify-center p-8" aria-label="Loading date change requests">
-        <div class="h-7 w-7 animate-spin rounded-full border-2 border-line border-t-primary" />
-      </div>
-      <div v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <RescheduleRequestCard
-          v-for="item in pagedDateChanges"
-          :key="item.id"
-          :item="item"
-          :is-admin="auth.isAdministrator"
-          @approve="decide($event, 'approve')"
-          @disapprove="decide($event, 'disapprove')"
-        />
-      </div>
-      <PaginationBar
-        v-if="!loading"
-        :meta="dateChangePaginationMeta"
-        @change="(value) => (dateChangePage = value)"
-      />
-    </BaseCard>
-
     <!-- Trip status summary -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div v-for="stat in stats" :key="stat.label" class="stat-card">
-        <span
-          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
-          :class="tones[stat.tone]"
-        >
-          {{ stat.label }}
-        </span>
-        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
-      </div>
+    <div class="stat-grid">
+      <StatCard v-for="stat in stats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
+
+    <!-- Filters: same layout as the other modules -->
+    <BaseCard>
+      <div class="flex flex-col gap-3">
+        <BaseInput v-model="search" type="search" placeholder="Search allocations..." />
+        <SegmentedControl v-model="typeFilter" :options="typeOptions" label="Trip type" />
+        <div class="filter-grid">
+          <BaseSelect v-model="statusFilter" :options="statusOptions" placeholder="All statuses" allow-empty />
+          <BaseSelect v-model="vehicleFilter" :options="vehicleOptions" placeholder="All vehicles" allow-empty />
+          <BaseSelect v-model="driverFilter" :options="driverOptions" placeholder="All drivers" allow-empty />
+        </div>
+      </div>
+    </BaseCard>
 
     <!-- Allocated trip details -->
     <BaseCard title="Allocated Trip Details" :padded="false">
-      <div class="flex flex-col gap-3 border-b border-line p-card">
-        <BaseInput
-          v-model="search"
-          type="search"
-          placeholder="Search allocations..."
-        />
-        <SegmentedControl v-model="typeFilter" :options="typeOptions" label="Trip type" />
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <BaseSelect
-            v-model="monthFilter"
-            label="Month"
-            placeholder="All months"
-            allow-empty
-            :options="monthOptions"
-          />
-          <BaseSelect
-            v-model="yearFilter"
-            label="Year"
-            placeholder="All years"
-            allow-empty
-            :options="yearOptions"
-          />
-          <BaseSelect
-            v-model="statusFilter"
-            label="Status"
-            placeholder="All statuses"
-            allow-empty
-            :options="statusOptions"
-          />
-        </div>
-      </div>
 
       <div v-if="loading" class="flex justify-center p-12">
         <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
@@ -545,9 +509,9 @@ async function confirmCancel() {
         v-else-if="!visibleRows.length"
         title="Nothing found"
         :message="
-          typeFilter || statusFilter || search || monthFilter || yearFilter
-            ? 'No trips match your filters.'
-            : 'Scheduled, ongoing, completed, and cancelled trips will appear here.'
+          hasFilters
+            ?'No trips match your filters.'
+            : 'Scheduled, ongoing, and completed trips will appear here.'
         "
       />
 
@@ -593,7 +557,17 @@ async function confirmCancel() {
                 :status="row.allocation.status ?? 'scheduled'"
                 :label="allocationStatusLabel(row.allocation.status ?? 'scheduled')"
               />
-              <StatusBadge v-else-if="row.request" :status="row.request.status" />
+              <StatusBadge
+                v-else-if="row.request"
+                :status="requestDisplayStatus(row.request)"
+              />
+              <span
+                v-if="row.allocation?.trip?.sharing?.is_shareable"
+                class="rounded-full bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700"
+                :title="`${row.allocation.trip.sharing.route} → ${row.allocation.trip.sharing.farthest_stop}`"
+              >
+                Shared<template v-if="ridersOf(row.allocation).length"> · {{ ridersOf(row.allocation).length }} riding</template>
+              </span>
             </div>
           </div>
 
@@ -601,8 +575,7 @@ async function confirmCancel() {
           <div class="min-w-0 text-small">
             <template v-if="row.allocation">
               <p class="truncate text-ink">
-                {{ row.allocation.vehicle?.vehicle_model ?? '—' }} ·
-                {{ row.allocation.vehicle?.plate_number ?? '—' }}
+                {{ vehicleLabel(row.allocation.vehicle) }}
               </p>
               <p class="truncate text-ink-muted">{{ row.allocation.driver?.name ?? '—' }}</p>
             </template>
@@ -613,7 +586,7 @@ async function confirmCancel() {
           <div class="min-w-0 text-small">
             <p class="text-ink">{{ whenText(row.date, row.time) }}</p>
             <p v-if="row.allocation && pendingByAllocation[row.allocation.id]" class="text-secondary-700">
-              Date change requested: {{ formatDate(pendingByAllocation[row.allocation.id].new_date) }}
+              Date change requested
             </p>
             <p
               v-if="row.allocation"
@@ -627,6 +600,10 @@ async function confirmCancel() {
           <!-- Number of passengers -->
           <div class="min-w-0 text-small">
             <p class="text-ink">{{ passengerText(row.passengers) }}</p>
+            <p v-if="riderSeats(row.allocation)" class="text-xs text-ink-muted">+{{ riderSeats(row.allocation) }} riding along</p>
+            <p v-if="row.allocation?.trip?.sharing?.is_shareable" class="text-xs text-primary-700">
+              {{ row.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left
+            </p>
           </div>
 
           <!-- Actions -->
@@ -634,7 +611,7 @@ async function confirmCancel() {
             <template v-if="row.kind === 'allocation'">
               <!-- Reassign is for scheduled trips only. It turns red when there is a conflict. -->
               <BaseButton
-                v-if="auth.isAdministrator && canReassign(row.allocation)"
+                v-if="auth.canManageTrips && canReassign(row.allocation)"
                 size="sm"
                 :variant="conflicts[row.allocation.id] ? 'danger' : 'outline'"
                 @click="openEdit(row.allocation)"
@@ -642,12 +619,12 @@ async function confirmCancel() {
                 Reassign
               </BaseButton>
               <BaseButton
-                v-if="auth.isAdministrator && canCancel(row.allocation)"
+                v-if="canShare(row.allocation)"
                 size="sm"
-                variant="danger"
-                @click="openCancel(row.allocation)"
+                variant="ghost"
+                @click="sharingTarget = row.allocation"
               >
-                Cancel
+                Share
               </BaseButton>
               <BaseButton size="sm" variant="ghost" @click="openView(row)">
                 View
@@ -720,8 +697,7 @@ async function confirmCancel() {
         <div>
           <p class="text-ink-muted">Vehicle</p>
           <p class="font-medium">
-            {{ viewTarget.allocation.vehicle?.vehicle_model ?? '—' }} ·
-            {{ viewTarget.allocation.vehicle?.plate_number ?? '—' }}
+            {{ vehicleLabel(viewTarget.allocation.vehicle) }}
           </p>
         </div>
         <div>
@@ -732,20 +708,19 @@ async function confirmCancel() {
           <p class="text-ink-muted">Purpose</p>
           <p class="font-medium">{{ viewTarget.allocation.trip?.purpose ?? '—' }}</p>
         </div>
-        <div
-          v-if="viewTarget.allocation.status === 'cancelled'"
-          class="sm:col-span-2 rounded-card border border-red-200 bg-red-50 p-3"
-        >
-          <p class="font-semibold text-red-800">Cancellation details</p>
-          <p class="mt-1 text-red-800">
-            Reason: {{ viewTarget.allocation.trip?.cancellation_reason || '—' }}
+        <div v-if="viewTarget.allocation.trip?.sharing?.is_shareable" class="sm:col-span-2">
+          <p class="text-ink-muted">Shared ride</p>
+          <p class="font-medium">
+            {{ viewTarget.allocation.trip.sharing.route }} → {{ viewTarget.allocation.trip.sharing.farthest_stop }}
+            · {{ viewTarget.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left going,
+            {{ viewTarget.allocation.trip.sharing.seats_left?.return ?? '—' }} on the return
           </p>
-          <p class="text-red-800">
-            Cancelled by: {{ viewTarget.allocation.trip?.cancelled_by || '—' }}
-          </p>
-          <p class="text-red-800">
-            Cancelled at: {{ formatDateTime(viewTarget.allocation.trip?.cancelled_at) }}
-          </p>
+          <ul v-if="ridersOf(viewTarget.allocation).length" class="mt-1 list-disc pl-5 text-ink">
+            <li v-for="rider in ridersOf(viewTarget.allocation)" :key="rider.id">
+              #{{ rider.vehicle_request_id }} {{ rider.requester }} — gets off at {{ rider.stop }},
+              {{ rider.leg_label.toLowerCase() }}, {{ passengerText(rider.number_of_passengers) }}
+            </li>
+          </ul>
         </div>
       </div>
       <template #footer>
@@ -762,68 +737,63 @@ async function confirmCancel() {
     </BaseModal>
 
     <AllocationModal
-      v-if="auth.isAdministrator"
+      v-if="auth.canManageTrips"
       :open="modalOpen"
       :allocation="editing"
+      :can-change-date="auth.canManageTrips"
       @close="modalOpen = false"
       @saved="onSaved"
     />
 
+    <ApproveAssignModal
+      :request="assigningRequest"
+      :approve-request="false"
+      @close="assigningRequest = null"
+      @done="onAssigned"
+    />
+
     <QuickAddModal
-      v-if="auth.isAdministrator"
+      v-if="canManageFleet"
       :kind="quickAdd"
       @close="quickAdd = ''"
       @created="onQuickAdded"
     />
 
-    <DateChangeDecisionModal
-      v-if="auth.isAdministrator"
-      :item="decisionItem"
-      :action="decisionAction"
-      @close="closeDecision"
-      @saved="onDecided"
-      @conflict="onDecisionConflict"
+    <EditResourceModal
+      v-if="canManageFleet"
+      :kind="editTarget?.kind ?? ''"
+      :item="editTarget?.item ?? null"
+      @close="editTarget = null"
+      @updated="onResourceUpdated"
     />
+
+    <RemoveResourcesModal
+      v-if="canManageFleet"
+      :kind="removeKind"
+      :items="vehicleList"
+      :busy-ids="busyIds.vehicle"
+      @close="removeKind = ''"
+      @removed="onResourcesRemoved"
+    />
+
+    <TripSharingModal
+      ref="sharingRef"
+      :allocation="sharingTarget"
+      :can-manage-routes="auth.isAdmin"
+      @close="sharingTarget = null"
+      @saved="onSharingSaved"
+      @manage-routes="routesOpen = true"
+    />
+
+    <RoutesModal v-if="auth.isAdmin" :open="routesOpen" @close="routesOpen = false" @changed="onRoutesChanged" />
 
     <PrintableTripRequest
       :allocation="printTarget"
-      :notice="printNotice"
       :admins="admins"
       @close="printTarget = null"
       @sent="reload"
     />
 
-    <BaseModal
-      v-if="auth.isAdministrator"
-      :open="Boolean(cancelTarget)"
-      title="Cancel scheduled trip"
-      :subtitle="cancelTarget ? `Request #${cancelTarget.vehicle_request?.id}` : ''"
-      @close="closeCancel"
-    >
-      <p class="mb-3 text-small text-ink-muted">
-        Cancelling releases the assigned vehicle and driver. This action cannot be undone.
-      </p>
-      <BaseTextarea
-        v-model="cancelReason"
-        label="Reason for cancellation"
-        placeholder="Enter the reason for cancelling this trip."
-        :error="cancelError"
-        required
-      />
-      <template #footer>
-        <BaseButton variant="outline" :disabled="cancelling" @click="closeCancel">
-          Keep trip
-        </BaseButton>
-        <BaseButton variant="danger" :loading="cancelling" @click="confirmCancel">
-          Cancel trip
-        </BaseButton>
-      </template>
-    </BaseModal>
 
-    <ConflictModal
-      :conflicts="pageConflicts"
-      hint="Please choose another date."
-      @close="pageConflicts = []"
-    />
   </div>
 </template>

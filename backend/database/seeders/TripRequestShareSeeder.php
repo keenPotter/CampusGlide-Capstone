@@ -20,9 +20,9 @@ class TripRequestShareSeeder extends Seeder
 
         $sent = SeedDates::at(-1, '11:00:00');
 
-        DB::table('trip_request_shares')->insert([
-            ['id' => 1, 'allocation_id' => $allocationOf(8), 'sender_id' => 1, 'recipient_id' => 2, 'created_at' => $sent, 'updated_at' => $sent],
-            ['id' => 2, 'allocation_id' => $allocationOf(7), 'sender_id' => 2, 'recipient_id' => 1, 'created_at' => $sent, 'updated_at' => $sent],
+        DB::table('shares')->insert([
+            ['share_type' => 'trip_request', 'allocation_id' => $allocationOf(8), 'sender_id' => 1, 'recipient_id' => 2, 'created_at' => $sent, 'updated_at' => $sent],
+            ['share_type' => 'trip_request', 'allocation_id' => $allocationOf(7), 'sender_id' => 2, 'recipient_id' => 1, 'created_at' => $sent, 'updated_at' => $sent],
         ]);
     }
 }

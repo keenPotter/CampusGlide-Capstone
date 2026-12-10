@@ -8,7 +8,7 @@ class UpdateFuelUsageRecordRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('super_admin', 'administrator', 'staff') ?? false;
     }
 
     public function rules(): array
@@ -32,7 +32,7 @@ class UpdateFuelUsageRecordRequest extends FormRequest
             'brake_fluid' => ['nullable', 'numeric', 'min:0'],
             'flushing_oil' => ['nullable', 'numeric', 'min:0'],
             'grease' => ['nullable', 'numeric', 'min:0'],
-            'drivers' => ['nullable', 'string', 'max:500'],
+            'driver_id' => ['nullable', 'integer', 'exists:drivers,id'],
         ];
     }
 }

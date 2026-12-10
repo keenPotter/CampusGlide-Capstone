@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
 use App\Http\Resources\UserResource;
+use App\Models\Driver;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
@@ -16,25 +17,31 @@ class AuthController extends Controller
 {
     /**
      * POST /api/register
-     * Creates a user account. Administrators only (route middleware and RegisterRequest).
+     * Creates a user account. Super Admin only (route middleware and RegisterRequest).
      */
     public function register(RegisterRequest $request)
     {
         $data = $request->validated();
 
         return DB::transaction(function () use ($data) {
-            if ($data['role'] === User::ROLE_ADMINISTRATOR) {
-                $activeAdministrators = User::query()
-                    ->activeAdministrators()
-                    ->lockForUpdate()
-                    ->get();
-
-                if ($activeAdministrators->count() >= User::MAX_ACTIVE_ADMINISTRATORS) {
-                    return response()->json([
-                        'message' => 'Maximum limit of 2 administrators reached.',
-                    ], 400);
-                }
+            // A Driver account without a linked profile gets a new driver profile from the same form,
+            // so drivers are managed in one place (the Users page).
+            if ($data['role'] === User::ROLE_DRIVER && empty($data['driver_id'])) {
+                // The name, contact number and active state stay on the account (stored once).
+                $driver = Driver::create([
+                    'license_number' => $data['license_number'],
+                    'license_expiry_date' => $data['license_expiry_date'],
+                    'address' => $data['address'] ?? null,
+                    'is_available' => true,
+                ]);
+                $data['driver_id'] = $driver->id;
             }
+
+            if ($data['role'] !== User::ROLE_DRIVER) {
+                $data['driver_id'] = null;
+            }
+
+            unset($data['license_number'], $data['license_expiry_date'], $data['address']);
 
             // The User model hashes the password (see casts), so the plain value is passed here.
             $user = User::create($data);
@@ -51,11 +58,11 @@ class AuthController extends Controller
      */
     public function login(LoginRequest $request, AuditLogger $auditLogger)
     {
-        $user = User::where('email', $request->email)->first();
+        $user = User::where('username', strtolower(trim((string) $request->username)))->first();
 
         if (! $user) {
             throw ValidationException::withMessages([
-                'email' => ['The provided email address is incorrect.'],
+                'username' => ['The provided username is incorrect.'],
             ]);
         }
 
@@ -67,15 +74,13 @@ class AuthController extends Controller
 
         if (! $user->is_active) {
             throw ValidationException::withMessages([
-                'email' => ['This account has been deactivated.'],
+                'username' => ['This account has been deactivated.'],
             ]);
         }
 
-        // The selected role is only a sign-in preference; it must match the role
-        // already assigned to this account in the database.
-        if ($user->role !== $request->role) {
+        if ($user->hasRole(User::ROLE_DRIVER) && ! $user->driver?->is_active) {
             throw ValidationException::withMessages([
-                'role' => ['The selected account type does not match this account.'],
+                'username' => ['The linked driver profile is inactive or unavailable.'],
             ]);
         }
 

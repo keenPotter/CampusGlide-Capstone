@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { Check, Eye, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check, Eye, Pencil, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
@@ -10,10 +10,9 @@ import {
   formatDateTime,
   formatTime,
   fullName,
-  MONTH_OPTIONS,
+  requestDisplayStatus,
   STATUS_LABELS,
-  TRIP_TYPE_LABELS,
-  YEAR_OPTIONS,
+  TRIP_TYPE_DESCRIPTIONS,
 } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -22,12 +21,14 @@ import RefreshButton from '@/components/ui/RefreshButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
+import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import DisapproveRequestModal from '@/components/requests/DisapproveRequestModal.vue'
 import VehicleRequestModal from '@/components/requests/VehicleRequestModal.vue'
+import VehicleRequestEditModal from '@/components/requests/VehicleRequestEditModal.vue'
 import OnSiteBookingModal from '@/components/requests/OnSiteBookingModal.vue'
 
 const auth = useAuthStore()
@@ -41,6 +42,10 @@ const detailRequest = ref(null)
 const detailLoading = ref(false)
 const showNewRequest = ref(false)
 const showOnSiteBooking = ref(false)
+const editingRequest = ref(null)
+const tripTypeCounts = ref({ all: 0, inclusive: 0, exclusive: 0 })
+const tripTypeCountsSequence = ref(0)
+let statusRefreshTimer
 
 watch(
   () => route.query.create,
@@ -51,22 +56,35 @@ watch(
 )
 
 // Same style of filter as the Maintenance page: dropdowns with an "All" choice.
-const statusOptions = ['pending', 'approved', 'disapproved'].map((value) => ({
+const statusOptions = ['pending', 'approved', 'disapproved', 'completed'].map((value) => ({
   value,
   label: STATUS_LABELS[value],
 }))
 
-const typeOptions = ['inclusive', 'exclusive'].map((value) => ({
-  value,
-  label: TRIP_TYPE_LABELS[value],
-}))
+const tripTypeFilterOptions = computed(() => [
+  { value: '', label: `All (${tripTypeCounts.value.all})` },
+  {
+    value: 'inclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.inclusive} (${tripTypeCounts.value.inclusive})`,
+    dot: 'bg-primary',
+  },
+  {
+    value: 'exclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.exclusive} (${tripTypeCounts.value.exclusive})`,
+    dot: 'bg-secondary',
+  },
+])
 
 const disapproving = ref(null)
 // The pending request that is being approved. The assign window is open while this is set.
 const approving = ref(null)
-const canEditSelectedRequest = computed(
-  () => auth.isFaculty && ['pending', 'approved'].includes(detailRequest.value?.status),
-)
+function canEditRequest(request) {
+  return auth.isFaculty
+    && ['pending', 'approved'].includes(request?.status)
+    && (request?.status !== 'approved' || request?.trip_status === 'scheduled')
+    && !request?.modification_pending
+}
+const canEditSelectedRequest = computed(() => canEditRequest(detailRequest.value))
 const requestDetailRows = computed(() => {
   const request = detailRequest.value
   if (!request) return []
@@ -75,12 +93,12 @@ const requestDetailRows = computed(() => {
     { label: 'Booking source', value: request.booking_source === 'on_site' ? 'On-Site' : 'Online' },
     {
       label: request.booking_source === 'on_site' ? 'Requesting personnel' : 'Requesting official',
-      value: request.requester_name || fullName(request.requested_by),
+      value: requesterName(request),
     },
     ...(request.booking_source === 'on_site'
       ? [
-          { label: 'Office/Department', value: request.requester_department },
-          { label: 'Contact Number', value: request.requester_contact },
+          { label: 'Department', value: request.requester_department },
+          { label: 'Contact number', value: request.requester_contact },
         ]
       : []),
     { label: 'Destination', value: request.destination },
@@ -98,28 +116,90 @@ const requestDetailRows = computed(() => {
   ]
 })
 
+function requesterName(request) {
+  return request.requester_name || fullName(request.requested_by) || '—'
+}
+
 // Reset the filters too, because the store is shared with other pages.
-onMounted(() => store.fetch({ status: '', trip_type: '', month: '', year: '', search: '', page: 1 }))
+// Month and year ranges are on the Reports page; this page only clears them.
+onMounted(() => {
+  store.fetch({
+    status: '', trip_type: '', month: '', year: '',
+    month_from: '', month_to: '', year_from: '', year_to: '',
+    search: '', page: 1,
+  })
+  loadTripTypeCounts()
+  statusRefreshTimer = window.setInterval(refreshStatuses, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+async function refreshStatuses() {
+  if (document.visibilityState === 'hidden' || store.loading) return
+
+  try {
+    await store.fetch()
+    await loadTripTypeCounts()
+
+    const requestId = detailRequest.value?.id
+    if (requestId) {
+      const response = await api.get(`/vehicle-requests/${requestId}`)
+      if (detailRequest.value?.id === requestId) detailRequest.value = unwrap(response)
+    }
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to refresh vehicle request statuses.'))
+  }
+}
 
 watch(search, (_, __, onCleanup) => {
-  const timeout = setTimeout(() => store.fetch({ search: search.value, page: 1 }), 250)
+  const timeout = setTimeout(() => {
+    store.fetch({ search: search.value, page: 1 })
+    loadTripTypeCounts()
+  }, 250)
   onCleanup(() => clearTimeout(timeout))
 })
 
+async function loadTripTypeCounts() {
+  const sequence = ++tripTypeCountsSequence.value
+  const params = {
+    status: store.filters.status || undefined,
+    search: (store.filters.search || search.value).trim() || undefined,
+    page: 1,
+    per_page: 1,
+  }
+
+  try {
+    const responses = await Promise.all(
+      ['', 'inclusive', 'exclusive'].map((tripType) =>
+        api.get('/vehicle-requests', {
+          params: { ...params, trip_type: tripType || undefined },
+        }),
+      ),
+    )
+    if (sequence !== tripTypeCountsSequence.value) return
+
+    const total = (response) => Number(response.data?.meta?.total ?? response.data?.data?.length ?? 0)
+    tripTypeCounts.value = {
+      all: total(responses[0]),
+      inclusive: total(responses[1]),
+      exclusive: total(responses[2]),
+    }
+  } catch (error) {
+    if (sequence === tripTypeCountsSequence.value) {
+      toast.error(errorMessage(error, 'Unable to load trip type counts.'))
+    }
+  }
+}
+
 function changeStatus(value) {
   store.fetch({ status: value, search: search.value, page: 1 })
+  loadTripTypeCounts()
 }
 
 function changeType(value) {
   store.fetch({ trip_type: value, search: search.value, page: 1 })
-}
-
-function changeMonth(value) {
-  store.fetch({ month: value, search: search.value, page: 1 })
-}
-
-function changeYear(value) {
-  store.fetch({ year: value, search: search.value, page: 1 })
 }
 
 function openRequest(request) {
@@ -171,14 +251,23 @@ async function onOnSiteBookingSubmitted(request) {
   }
 }
 
-function personName(request) {
-  return request.requester_name || fullName(request.requested_by) || '—'
+function editSelectedRequest() {
+  openEditRequest(detailRequest.value)
 }
 
-function editSelectedRequest() {
-  const request = detailRequest.value
+function openEditRequest(request) {
+  if (!canEditRequest(request)) return
   closeRequest()
-  if (request) router.push({ name: 'requests.edit', params: { id: request.id } })
+  editingRequest.value = request
+}
+
+async function onRequestUpdated() {
+  editingRequest.value = null
+  try {
+    await store.fetch()
+  } catch (error) {
+    toast.error(errorMessage(error, 'Request updated, but the list could not be refreshed.'))
+  }
 }
 
 // Clicking anywhere on a row or card opens the request.
@@ -220,12 +309,12 @@ function onDisapproved() {
         <h1 class="text-page-title">
           {{ auth.isFaculty ? 'My vehicle requests' : 'Vehicle requests' }}
         </h1>
-        <p class="mt-1 text-small text-ink-muted">Request for Use of Vehicle (NVSU-FR-PPS-13-02)</p>
+        <p class="mt-1 text-small text-ink-muted">View and manage vehicle requests</p>
       </div>
 
       <div class="page-actions">
         <RefreshButton :loading="store.loading" label="Refresh vehicle requests" @click="store.fetch()" />
-        <BaseButton v-if="auth.isAdministrator" size="sm" @click="showOnSiteBooking = true">
+        <BaseButton v-if="auth.canApproveRequests" size="sm" @click="showOnSiteBooking = true">
           + Direct Trip Booking
         </BaseButton>
         <BaseButton v-if="auth.isFaculty" size="sm" @click="showNewRequest = true">
@@ -233,44 +322,29 @@ function onDisapproved() {
         </BaseButton>
       </div>
     </div>
-
     <!-- Filters -->
     <BaseCard>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="flex flex-col gap-3">
         <BaseInput
           v-model="search"
-          class="sm:col-span-2 lg:col-span-4"
           type="search"
           placeholder="Search requests..."
         />
-        <BaseSelect
-          :model-value="store.filters.status"
-          :options="statusOptions"
-          placeholder="All status"
-          allow-empty
-          @update:model-value="changeStatus"
-        />
-        <BaseSelect
+        <SegmentedControl
           :model-value="store.filters.trip_type"
-          :options="typeOptions"
-          placeholder="All types"
-          allow-empty
+          :options="tripTypeFilterOptions"
+          label="Trip type"
           @update:model-value="changeType"
         />
-        <BaseSelect
-          :model-value="store.filters.month"
-          :options="MONTH_OPTIONS"
-          placeholder="All months"
-          allow-empty
-          @update:model-value="changeMonth"
-        />
-        <BaseSelect
-          :model-value="store.filters.year"
-          :options="YEAR_OPTIONS"
-          placeholder="All years"
-          allow-empty
-          @update:model-value="changeYear"
-        />
+        <div class="filter-grid">
+          <BaseSelect
+            :model-value="store.filters.status"
+            :options="statusOptions"
+            placeholder="All statuses"
+            allow-empty
+            @update:model-value="changeStatus"
+          />
+        </div>
       </div>
     </BaseCard>
 
@@ -312,14 +386,20 @@ function onDisapproved() {
             >
               {{ request.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
             </span>
-            <StatusBadge :status="request.status" />
+            <StatusBadge :status="requestDisplayStatus(request)" />
+            <span
+              v-if="request.modification_pending"
+              class="rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
+            >
+              Date Change Pending
+            </span>
           </div>
         </div>
 
         <div class="mb-3 space-y-1.5 md:space-y-2">
           <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <span class="card-row-label shrink-0">Requested by</span>
-            <span class="min-w-0 flex-1 break-words text-right text-small text-ink">{{ personName(request) }}</span>
+            <span class="card-row-label shrink-0 md:text-body">Requested by</span>
+            <span class="min-w-0 flex-1 break-words text-right text-small text-ink md:text-body">{{ requesterName(request) }}</span>
           </div>
           <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
             <span class="card-row-label shrink-0">Travel date</span>
@@ -352,8 +432,33 @@ function onDisapproved() {
           >
             <Eye :size="16" aria-hidden="true" /> View
           </BaseButton>
+          <BaseButton
+            v-if="canEditRequest(request)"
+            size="sm"
+            variant="outline"
+            @click="openEditRequest(request)"
+          >
+            <Pencil :size="16" aria-hidden="true" />
+            {{ request.status === 'approved' ? 'Request Date Change' : 'Edit' }}
+          </BaseButton>
+          <BaseButton
+            v-else-if="auth.isFaculty && request.modification_pending"
+            size="sm"
+            variant="outline"
+            disabled
+          >
+            Date Change Pending
+          </BaseButton>
+          <BaseButton
+            v-else-if="auth.isFaculty && request.modification_pending"
+            size="sm"
+            variant="outline"
+            disabled
+          >
+            Date Change Pending
+          </BaseButton>
 
-          <template v-if="auth.isAdministrator && request.status === 'pending'">
+          <template v-if="auth.canApproveRequests && request.status === 'pending'">
             <BaseButton size="sm" @click="openApprove(request)">
               <Check :size="16" aria-hidden="true" /> Approve
             </BaseButton>
@@ -403,7 +508,7 @@ function onDisapproved() {
               <p class="truncate text-small text-ink-muted">{{ request.purpose }}</p>
             </td>
             <td class="px-2 py-3 align-top text-small xl:px-card">
-              <span class="break-words">{{ personName(request) }}</span>
+              <span class="break-words">{{ requesterName(request) }}</span>
             </td>
             <td class="px-2 py-3 align-top text-small xl:px-card">
               <p>
@@ -423,7 +528,13 @@ function onDisapproved() {
                 >
                   {{ request.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
                 </span>
-                <StatusBadge :status="request.status" />
+                <StatusBadge :status="requestDisplayStatus(request)" />
+                <span
+                  v-if="request.modification_pending"
+                  class="rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
+                >
+                  Date Change Pending
+                </span>
               </div>
             </td>
             <!-- Reason for disapproval. Blank when there is none. -->
@@ -438,7 +549,7 @@ function onDisapproved() {
             </td>
             <td class="px-2 py-3 align-top xl:px-card">
               <div class="flex flex-nowrap items-center justify-end gap-1.5">
-                <template v-if="auth.isAdministrator && request.status === 'pending'">
+                <template v-if="auth.canApproveRequests && request.status === 'pending'">
                   <BaseButton size="sm" @click="openApprove(request)">
                     <Check :size="16" aria-hidden="true" /> Approve
                   </BaseButton>
@@ -449,6 +560,15 @@ function onDisapproved() {
 
                 <BaseButton size="sm" variant="ghost" @click="openRequest(request)">
                   <Eye :size="16" aria-hidden="true" /> View
+                </BaseButton>
+                <BaseButton
+                  v-if="canEditRequest(request)"
+                  size="sm"
+                  variant="outline"
+                  @click="openEditRequest(request)"
+                >
+                  <Pencil :size="16" aria-hidden="true" />
+                  {{ request.status === 'approved' ? 'Request Date Change' : 'Edit' }}
                 </BaseButton>
               </div>
             </td>
@@ -479,7 +599,23 @@ function onDisapproved() {
 
       <template v-else-if="detailRequest">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <StatusBadge :status="detailRequest.status" />
+          <div class="flex flex-wrap items-center gap-2">
+            <span
+              class="rounded-full px-2 py-1 text-xs font-medium"
+              :class="detailRequest.booking_source === 'on_site'
+                ? 'bg-secondary-50 text-secondary-700'
+                : 'bg-neutral-100 text-ink-muted'"
+            >
+              {{ detailRequest.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
+            </span>
+            <StatusBadge :status="requestDisplayStatus(detailRequest)" />
+            <span
+              v-if="detailRequest.modification_pending"
+              class="rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
+            >
+              Date Change Pending
+            </span>
+          </div>
         </div>
 
         <div
@@ -513,9 +649,16 @@ function onDisapproved() {
       <template #footer>
         <BaseButton variant="outline" @click="closeRequest">Close</BaseButton>
         <BaseButton v-if="canEditSelectedRequest" variant="outline" @click="editSelectedRequest">
-          Edit
+          {{ detailRequest?.status === 'approved' ? 'Request Date Change' : 'Edit' }}
         </BaseButton>
-        <template v-if="auth.isAdministrator && detailRequest?.status === 'pending'">
+        <BaseButton
+          v-else-if="auth.isFaculty && detailRequest?.modification_pending"
+          variant="outline"
+          disabled
+        >
+          Date Change Pending
+        </BaseButton>
+        <template v-if="auth.canApproveRequests && detailRequest?.status === 'pending'">
           <BaseButton @click="openApprove(detailRequest)">Approve</BaseButton>
           <BaseButton variant="outline" @click="openDisapprove(detailRequest)">
             Disapprove
@@ -534,6 +677,11 @@ function onDisapproved() {
       :open="showNewRequest"
       @close="closeNewRequest"
       @submitted="onRequestSubmitted"
+    />
+    <VehicleRequestEditModal
+      :request="editingRequest"
+      @close="editingRequest = null"
+      @saved="onRequestUpdated"
     />
     <OnSiteBookingModal
       :open="showOnSiteBooking"

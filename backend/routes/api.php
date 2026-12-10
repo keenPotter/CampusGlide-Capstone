@@ -3,63 +3,103 @@
 use App\Http\Controllers\AllocationController;
 use App\Http\Controllers\AllocationPrintController;
 use App\Http\Controllers\AllocationQuickAddController;
-use App\Http\Controllers\AdministratorTransferController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\FuelUsageRecordController;
 use App\Http\Controllers\MaintenanceLogController;
+use App\Http\Controllers\MaintenanceReportShareController;
 use App\Http\Controllers\NotificationSummaryController;
 use App\Http\Controllers\PostTravelReportController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistPrintController;
 use App\Http\Controllers\RescheduleRequestController;
+use App\Http\Controllers\RoleTransferController;
+use App\Http\Controllers\RouteController;
+use App\Http\Controllers\ShareReadController;
+use App\Http\Controllers\SystemBackupController;
 use App\Http\Controllers\TripController;
+use App\Http\Controllers\TripReportController;
+use App\Http\Controllers\TripReportShareController;
 use App\Http\Controllers\TripRequestShareController;
+use App\Http\Controllers\TripSharingController;
+use App\Http\Controllers\TripStatusUpdateController;
 use App\Http\Controllers\TripViewController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleHistoryController;
 use App\Http\Controllers\VehicleRequestController;
 use Illuminate\Support\Facades\Route;
 
 // ---------- Public ----------
 // Login is the only route that can be used without a token.
-// Login attempts are limited per email/IP pair and per IP.
+// Login attempts are limited per username/IP pair and per IP.
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::get('/system-backups/restores/{restoreId}/status', [SystemBackupController::class, 'restoreStatus'])
+    ->whereUuid('restoreId')
+    ->middleware('signed:relative')
+    ->name('system-backups.restore-status');
 
 // ---------- Authenticated (every route below needs a valid token) ----------
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
     Route::post('/logout', [AuthController::class, 'logout'])->middleware('audit:LOGOUT,users');
 
-    // Everyone who is logged in can list/view; scoping happens inside the controller
-    Route::get('/vehicle-requests', [VehicleRequestController::class, 'index']);
-    Route::get('/vehicle-requests/{vehicleRequest}', [VehicleRequestController::class, 'show'])
-        ->whereNumber('vehicleRequest');
+    Route::middleware('role:super_admin,administrator,staff,faculty')->group(function () {
+        Route::get('/allocations', [AllocationController::class, 'index']);
+        Route::get('/allocations/{allocation}', [AllocationController::class, 'show'])
+            ->whereNumber('allocation');
+    });
+    Route::middleware('role:super_admin,administrator,staff,faculty')->group(function () {
+        Route::get('/vehicle-requests', [VehicleRequestController::class, 'index']);
+        Route::get('/vehicle-requests/{vehicleRequest}', [VehicleRequestController::class, 'show'])
+            ->whereNumber('vehicleRequest');
+        Route::get('/reschedule-requests', [RescheduleRequestController::class, 'index']);
+        Route::get('/trip-modification-requests', [RescheduleRequestController::class, 'index']);
+    });
 
-    // Allocations and date change requests: administrators and staff see all, faculty see only their own
-    Route::get('/allocations', [AllocationController::class, 'index']);
-    Route::get('/allocations/{allocation}', [AllocationController::class, 'show'])
-        ->whereNumber('allocation');
-    Route::get('/reschedule-requests', [RescheduleRequestController::class, 'index']);
-
-    // ---------- Fleet views for administrators and staff ----------
+    // ---------- Fleet views for motorpool roles ----------
     // Staff may view the trip schedule and its related fleet details.
-    Route::middleware('role:administrator,staff')->group(function () {
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
         Route::get('/trips', [TripController::class, 'index']);
         Route::get('/trips/{trip}', [TripController::class, 'show'])->whereNumber('trip');
-        Route::get('/trip-views', [TripViewController::class, 'index']);
-        Route::post('/trips/{trip}/view', [TripViewController::class, 'store'])
-            ->whereNumber('trip')
-            ->middleware('audit:VIEW_TRIP_DETAILS,trips');
         Route::get('/drivers', [DriverController::class, 'index']);
         Route::get('/vehicles', [VehicleController::class, 'index']);
         Route::get('/vehicles/{vehicle}/status', [VehicleController::class, 'status']);
     });
+    Route::middleware('role:super_admin,administrator')->group(function () {
+        Route::get('/vehicles/{vehicle}/history', [VehicleHistoryController::class, 'index'])
+            ->whereNumber('vehicle');
+        Route::get('/trip-reports', [TripReportController::class, 'index']);
+        Route::get('/trip-report-recipients', [TripReportShareController::class, 'recipients']);
+        Route::get('/trip-report-shares', [TripReportShareController::class, 'index']);
+        Route::post('/trip-report-shares', [TripReportShareController::class, 'store']);
+        Route::delete('/trip-report-shares/{share}', [TripReportShareController::class, 'destroy'])
+            ->whereNumber('share');
+        Route::get('/maintenance-report-shares', [MaintenanceReportShareController::class, 'index']);
+        Route::post('/maintenance-report-shares', [MaintenanceReportShareController::class, 'store']);
+        Route::delete('/maintenance-report-shares/{share}', [MaintenanceReportShareController::class, 'destroy'])
+            ->whereNumber('share');
+        // Opening a shared trip request or report marks it read (Shared With Me badge).
+        Route::post('/shares/{share}/read', [ShareReadController::class, 'store'])
+            ->whereNumber('share');
+    });
 
-    // ---------- Allocation views and ticket sharing for administrators and staff ----------
-    // Mutations are administrator-only below; staff retain read-only views and ticket sharing.
-    Route::middleware('role:administrator,staff')->group(function () {
+    // Trip-view state is per-user; drivers may only mark their own assigned trips viewed.
+    Route::middleware('role:super_admin,administrator,staff,driver')->group(function () {
+        Route::get('/trip-views', [TripViewController::class, 'index']);
+        Route::post('/trips/{trip}/view', [TripViewController::class, 'store'])
+            ->whereNumber('trip')
+            ->middleware('audit:VIEW_TRIP_DETAILS,trips');
+
+        // Driver status updates (departed, arrived, back on campus, ...). Drivers only for their own trips.
+        Route::post('/trips/{trip}/status-updates', [TripStatusUpdateController::class, 'store'])
+            ->whereNumber('trip')
+            ->middleware('audit:UPDATE_TRIP_STATUS,trips');
+    });
+
+    // ---------- Allocation views and ticket sharing for motorpool roles ----------
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
         Route::get('/allocation-options', [AllocationController::class, 'options']);
         Route::get('/allocations/{allocation}/print', [AllocationPrintController::class, 'show'])
             ->whereNumber('allocation');
@@ -68,86 +108,130 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/admins', [TripRequestShareController::class, 'admins']);
         Route::get('/trip-request-shares', [TripRequestShareController::class, 'index']);
         Route::post('/trip-request-shares', [TripRequestShareController::class, 'store'])
-            ->middleware('audit:SEND_TRIP_REQUEST,trip_request_shares');
+            ->middleware('audit:SEND_TRIP_REQUEST,shares');
+        Route::delete('/trip-request-shares/{share}', [TripRequestShareController::class, 'destroy'])
+            ->whereNumber('share');
     });
 
-    // ---------- Faculty only ----------
+    // ---------- Faculty and Driver trip views ----------
+    Route::middleware('role:faculty,driver')->group(function () {
+        Route::get('/my-trips', [TripController::class, 'myTrips'])
+            ->middleware('audit:VIEW_MY_TRIPS,trips');
+    });
+
     Route::middleware('role:faculty')->group(function () {
         Route::post('/vehicle-requests', [VehicleRequestController::class, 'store'])
             ->middleware('audit:CREATE_VEHICLE_REQUEST,vehicle_requests');
         Route::put('/vehicle-requests/{vehicleRequest}/edit', [VehicleRequestController::class, 'edit'])
             ->middleware('audit:EDIT_VEHICLE_REQUEST,vehicle_requests');
-        Route::get('/my-trips', [TripController::class, 'myTrips']);
+        Route::put('/trips/{trip}/edit', [TripController::class, 'edit'])
+            ->whereNumber('trip')
+            ->middleware('audit:EDIT_PENDING_TRIP,trips');
+        Route::patch('/trips/{trip}/edit', [TripController::class, 'edit'])
+            ->whereNumber('trip')
+            ->middleware('audit:EDIT_PENDING_TRIP,trips');
 
-        // Faculty ask for a date change; the administrator decides.
+        // Faculty request a trip modification; the administrator decides.
         Route::post('/allocations/{allocation}/reschedule-requests', [RescheduleRequestController::class, 'store'])
             ->whereNumber('allocation')
             ->middleware('audit:CREATE_RESCHEDULE_REQUEST,reschedule_requests');
+        Route::post('/allocations/{allocation}/trip-modification-requests', [RescheduleRequestController::class, 'store'])
+            ->whereNumber('allocation')
+            ->middleware('audit:CREATE_TRIP_MODIFICATION_REQUEST,reschedule_requests');
     });
 
-    // ---------- Administrator only ----------
-    Route::middleware('role:administrator')->group(function () {
+    // ---------- Motorpool roles ----------
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
         // Sidebar numbers. One small call instead of four list calls on every page change.
         Route::get('/notifications/summary', [NotificationSummaryController::class, 'summary']);
 
-        // Accounts
-        Route::post('/register', [AuthController::class, 'register'])
-            ->middleware('audit:CREATE_USER,users');
-        Route::post('/admin-transfer', [AdministratorTransferController::class, 'store'])
-            ->middleware('audit:TRANSFER_ADMINISTRATOR,users');
-        Route::get('/users', [UserController::class, 'index']);
-        Route::put('/users/{user}', [UserController::class, 'update'])
-            ->whereNumber('user')
-            ->middleware('audit:UPDATE_USER,users');
-        Route::delete('/users/{user}', [UserController::class, 'requestDeletion'])
-            ->whereNumber('user')
-            ->middleware('audit:DEACTIVATE_USER,users');
-        Route::post('/users/{user}/cancel-deletion', [UserController::class, 'cancelDeletion'])
-            ->whereNumber('user')
-            ->middleware('audit:RESTORE_USER,users');
+    });
 
-        // Vehicle request approval
+    // Vehicle request approval is reserved for Admin roles.
+    Route::middleware('role:super_admin,administrator')->group(function () {
         Route::post('/vehicle-requests/on-site', [VehicleRequestController::class, 'storeOnSite'])
             ->middleware('audit:CREATE_ON_SITE_BOOKING,vehicle_requests');
         Route::patch('/vehicle-requests/{vehicleRequest}/status', [VehicleRequestController::class, 'updateStatus'])
             ->middleware('audit:UPDATE_VEHICLE_REQUEST_STATUS,vehicle_requests');
+    });
 
-        // Approved requests waiting to be scheduled ('whereNumber' on the show route keeps "approved" from being read as an ID).
-        Route::get('/vehicle-requests/approved', [VehicleRequestController::class, 'approved']);
-
-        // A pending request is approved and assigned in one step: POST /allocations with approve_request = true.
-        Route::post('/allocations', [AllocationController::class, 'store'])
-            ->middleware('audit:APPROVE_AND_ALLOCATE_REQUEST,allocations');
-        Route::post('/allocations/{allocation}/cancel', [AllocationController::class, 'cancel'])
-            ->whereNumber('allocation')
-            ->middleware('audit:CANCEL_TRIP,allocations');
-        Route::put('/allocations/{allocation}', [AllocationController::class, 'update'])
-            ->whereNumber('allocation')
-            ->middleware('audit:UPDATE_ALLOCATION,allocations');
-        Route::post('/allocation-drivers', [AllocationQuickAddController::class, 'storeDriver'])
-            ->middleware('audit:CREATE_DRIVER,drivers');
-        Route::post('/allocation-vehicles', [AllocationQuickAddController::class, 'storeVehicle'])
-            ->middleware('audit:CREATE_VEHICLE,vehicles');
-
-        // Date changes: reassign the date directly, or approve / disapprove a faculty request.
+    // Date change decisions: Admins and Staff.
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
+        Route::post('/reschedule-requests/{rescheduleRequest}/approve', [RescheduleRequestController::class, 'approve'])
+            ->whereNumber('rescheduleRequest')
+            ->middleware('audit:APPROVE_TRIP_MODIFICATION_REQUEST,reschedule_requests');
+        Route::post('/reschedule-requests/{rescheduleRequest}/disapprove', [RescheduleRequestController::class, 'disapprove'])
+            ->whereNumber('rescheduleRequest')
+            ->middleware('audit:REJECT_TRIP_MODIFICATION_REQUEST,reschedule_requests');
+        Route::post('/trip-modification-requests/{rescheduleRequest}/approve', [RescheduleRequestController::class, 'approve'])
+            ->whereNumber('rescheduleRequest')
+            ->middleware('audit:APPROVE_TRIP_MODIFICATION_REQUEST,reschedule_requests');
+        Route::post('/trip-modification-requests/{rescheduleRequest}/reject', [RescheduleRequestController::class, 'disapprove'])
+            ->whereNumber('rescheduleRequest')
+            ->middleware('audit:REJECT_TRIP_MODIFICATION_REQUEST,reschedule_requests');
         Route::post('/allocations/{allocation}/reschedule', [RescheduleRequestController::class, 'reschedule'])
             ->whereNumber('allocation')
             ->middleware('audit:RESCHEDULE_ALLOCATION,allocations');
-        Route::post('/reschedule-requests/{rescheduleRequest}/approve', [RescheduleRequestController::class, 'approve'])
-            ->whereNumber('rescheduleRequest')
-            ->middleware('audit:APPROVE_RESCHEDULE_REQUEST,reschedule_requests');
-        Route::post('/reschedule-requests/{rescheduleRequest}/disapprove', [RescheduleRequestController::class, 'disapprove'])
-            ->whereNumber('rescheduleRequest')
-            ->middleware('audit:DISAPPROVE_RESCHEDULE_REQUEST,reschedule_requests');
+    });
 
-        // Maintenance Monitoring
+    // ---------- Allocation actions for motorpool roles ----------
+    // ---------- Shared rides ----------
+    // Admins and staff decide whether a trip is shared (after asking the requester) and add riders.
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
+        Route::get('/routes', [RouteController::class, 'index']);
+        Route::get('/vehicle-requests/{vehicleRequest}/shared-rides', [TripSharingController::class, 'options'])
+            ->whereNumber('vehicleRequest');
+        Route::patch('/trips/{trip}/sharing', [TripSharingController::class, 'update'])
+            ->whereNumber('trip')
+            ->middleware('audit:UPDATE_TRIP_SHARING,allocations');
+        Route::post('/trips/{trip}/riders', [TripSharingController::class, 'storeRider'])
+            ->whereNumber('trip')
+            ->middleware('audit:ADD_TRIP_RIDER,allocations');
+        Route::delete('/trips/{trip}/riders/{rider}', [TripSharingController::class, 'destroyRider'])
+            ->whereNumber('trip')
+            ->whereNumber('rider')
+            ->middleware('audit:REMOVE_TRIP_RIDER,allocations');
+    });
+
+    // Predefined routes are managed by Admins.
+    Route::middleware('role:super_admin,administrator')->group(function () {
+        Route::post('/routes', [RouteController::class, 'store'])
+            ->middleware('audit:CREATE_ROUTE,routes');
+        Route::put('/routes/{route}', [RouteController::class, 'update'])
+            ->whereNumber('route')
+            ->middleware('audit:UPDATE_ROUTE,routes');
+        Route::delete('/routes/{route}', [RouteController::class, 'destroy'])
+            ->whereNumber('route')
+            ->middleware('audit:DELETE_ROUTE,routes');
+    });
+
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
+        Route::get('/vehicle-requests/approved', [VehicleRequestController::class, 'approved']);
+        Route::post('/allocations', [AllocationController::class, 'store'])
+            ->middleware('audit:CREATE_ALLOCATION,allocations');
+        Route::put('/allocations/{allocation}', [AllocationController::class, 'update'])
+            ->whereNumber('allocation')
+            ->middleware('audit:UPDATE_ALLOCATION,allocations');
+    });
+
+    // Fleet master data can only be managed by the Super Admin.
+    Route::middleware('role:super_admin')->group(function () {
+        Route::post('/allocation-vehicles', [AllocationQuickAddController::class, 'storeVehicle'])
+            ->middleware('audit:CREATE_VEHICLE,vehicles');
+        Route::put('/allocation-vehicles/{vehicle}', [AllocationQuickAddController::class, 'updateVehicle'])
+            ->whereNumber('vehicle')
+            ->middleware('audit:UPDATE_VEHICLE,vehicles');
+        Route::post('/allocation-vehicles/remove', [AllocationQuickAddController::class, 'destroyVehicles']);
+    });
+
+    // Maintenance monitoring and fleet forms are restricted to Admin roles.
+    Route::middleware('role:super_admin,administrator')->group(function () {
         Route::get('/maintenance-logs', [MaintenanceLogController::class, 'index']);
         Route::post('/maintenance-logs', [MaintenanceLogController::class, 'store'])
             ->middleware('audit:CREATE_MAINTENANCE,vehicle_maintenance');
         Route::patch('/maintenance-logs/{maintenanceLog}', [MaintenanceLogController::class, 'update'])
             ->middleware('audit:UPDATE_MAINTENANCE,vehicle_maintenance');
 
-        // Fleet forms captured from the NVSU Motor Pool documents.
         Route::get('/post-travel-reports', [PostTravelReportController::class, 'index']);
         Route::post('/post-travel-reports', [PostTravelReportController::class, 'store'])
             ->middleware('audit:CREATE_POST_TRAVEL_REPORT,post_travel_reports');
@@ -168,8 +252,34 @@ Route::middleware('auth:sanctum')->group(function () {
         // The printable checklist (legal size), built by the backend.
         Route::get('/preventive-maintenance-checklists/{preventiveMaintenanceChecklist}/print', [PreventiveMaintenanceChecklistPrintController::class, 'show'])
             ->whereNumber('preventiveMaintenanceChecklist');
+    });
 
-        // Audit history is read-only and administrator-only.
-        Route::get('/audit-logs', [AuditLogController::class, 'index']);
+    // ---------- Super Admin only: accounts and audit history ----------
+    Route::middleware('role:super_admin')->group(function () {
+        Route::get('/system-backups', [SystemBackupController::class, 'index']);
+        Route::post('/system-backups', [SystemBackupController::class, 'store']);
+        Route::get('/system-backups/{filename}/download', [SystemBackupController::class, 'download'])
+            ->where('filename', '[A-Za-z0-9_.-]+');
+        Route::post('/system-backups/{filename}/restore', [SystemBackupController::class, 'restore'])
+            ->where('filename', '[A-Za-z0-9_.-]+');
+
+        Route::get('/users/role-transfer-options', [RoleTransferController::class, 'options']);
+        Route::post('/users/role-transfers', [RoleTransferController::class, 'store']);
+        Route::post('/register', [AuthController::class, 'register'])
+            ->middleware('audit:CREATE_USER,users');
+        Route::get('/users', [UserController::class, 'index'])
+            ->middleware('audit:VIEW_USERS,users');
+        Route::put('/users/{user}', [UserController::class, 'update'])
+            ->whereNumber('user')
+            ->middleware('audit:UPDATE_USER,users');
+        Route::delete('/users/{user}', [UserController::class, 'requestDeletion'])
+            ->whereNumber('user')
+            ->middleware('audit:DEACTIVATE_USER,users');
+        Route::post('/users/{user}/cancel-deletion', [UserController::class, 'cancelDeletion'])
+            ->whereNumber('user')
+            ->middleware('audit:RESTORE_USER,users');
+        // Audit history is read-only and Super Admin-only.
+        Route::get('/audit-logs', [AuditLogController::class, 'index'])
+            ->middleware('audit:VIEW_AUDIT_LOGS,audit_logs');
     });
 });

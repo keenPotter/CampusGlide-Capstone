@@ -13,10 +13,19 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withSchedule(function (\Illuminate\Console\Scheduling\Schedule $schedule) {
+        $schedule->command('backups:create')->dailyAt('02:00')->withoutOverlapping();
         $schedule->command('users:process-deletions')->daily();
         $schedule->command('trips:complete-finished')->everyMinute()->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->preventRequestsDuringMaintenance([
+            'api/system-backups/restores/*/status',
+        ]);
+
+        $middleware->redirectGuestsTo(function (Request $request) {
+            return $request->is('api/*') ? null : '/login';
+        });
+
         $middleware->alias([
             'audit' => \App\Http\Middleware\AuditLogMiddleware::class,
             'role' => \App\Http\Middleware\EnsureUserHasRole::class,

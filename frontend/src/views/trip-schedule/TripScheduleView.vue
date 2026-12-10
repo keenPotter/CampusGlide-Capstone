@@ -1,14 +1,21 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import RefreshButton from '@/components/ui/RefreshButton.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import LoadError from '@/components/ui/LoadError.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
-import { MONTH_OPTIONS, parseDate, STATUS_LABELS, YEAR_OPTIONS } from '@/lib/format'
+import {
+  parseDate,
+  STATUS_LABELS,
+  TRIP_TYPE_DESCRIPTIONS,
+} from '@/lib/format'
 import { getTripStartDate } from '@/lib/trips'
+import api from '@/lib/api'
+import { useVehicles } from '@/composables/useVehicles'
 import ScheduleSummary from '@/components/trip-schedule/ScheduleSummary.vue'
 import MonthCalendar from '@/components/trip-schedule/MonthCalendar.vue'
 import WeekCalendar from '@/components/trip-schedule/WeekCalendar.vue'
@@ -17,9 +24,21 @@ import TripDetailsModal from '@/components/trip-schedule/TripDetailsModal.vue'
 import { useTripSchedule } from '@/composables/useTripSchedule'
 
 const typeOptions = computed(() => [
-  { value: 'inclusive', label: `Inclusive (${inclusiveTripCount.value})`, dot: 'bg-primary' },
-  { value: 'exclusive', label: `Exclusive (${exclusiveTripCount.value})`, dot: 'bg-secondary' },
+  {
+    value: 'inclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.inclusive} (${inclusiveTripCount.value})`,
+    dot: 'bg-primary',
+  },
+  {
+    value: 'exclusive',
+    label: `${TRIP_TYPE_DESCRIPTIONS.exclusive} (${exclusiveTripCount.value})`,
+    dot: 'bg-secondary',
+  },
 ])
+
+const props = defineProps({
+  driverMode: { type: Boolean, default: false },
+})
 
 const viewOptions = [
   { value: 'month', label: 'Month' },
@@ -28,13 +47,21 @@ const viewOptions = [
 ]
 const highlightedDates = ref([])
 let highlightTimer
+let statusRefreshTimer
 const MONTH_PAGE_SIZE = 10
 const monthPage = ref(1)
 
-const listStatusOptions = ['scheduled', 'in_progress'].map((value) => ({
-  value,
-  label: STATUS_LABELS[value],
-}))
+// Same vehicle list and labels as every other page (not shown in a driver's own calendar).
+const { vehicleOptions, loadVehicles } = useVehicles()
+const drivers = ref([])
+const driverOptions = computed(() =>
+  drivers.value.map((driver) => ({ value: String(driver.id), label: driver.name })),
+)
+
+const listStatusOptions = [
+  { value: 'scheduled', label: STATUS_LABELS.scheduled },
+  { value: 'in_progress', label: 'Ongoing' },
+]
 
 const {
   currentView,
@@ -49,8 +76,8 @@ const {
   filteredTrips,
   listSearch,
   listStatus,
-  listMonth,
-  listYear,
+  listVehicle,
+  listDriver,
   tripListItems,
   tripListMeta,
   tripListLoading,
@@ -84,7 +111,15 @@ const {
   selectModalTrip,
   closeTripModal,
   isNewTrip,
-} = useTripSchedule()
+} = useTripSchedule({ tripsEndpoint: props.driverMode ? '/my-trips' : '/trips' })
+
+// After a driver status update, show the new status right away, then refresh the calendar.
+function onStatusUpdated(updated) {
+  const merge = (trip) => (Number(trip.id) === Number(updated.id) ? { ...trip, ...updated } : trip)
+  activeTrip.value = merge(activeTrip.value)
+  activeTrips.value = activeTrips.value.map(merge)
+  fetchTrips()
+}
 
 const monthPaginationMeta = computed(() => ({
   current_page: monthPage.value,
@@ -136,6 +171,25 @@ function showFirstUnviewedTrip() {
 
 onBeforeUnmount(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+onMounted(() => {
+  if (!props.driverMode) {
+    loadVehicles().catch(() => {})
+    api
+      .get('/drivers')
+      .then((response) => {
+        drivers.value = response.data?.data ?? []
+      })
+      .catch(() => {})
+  }
+
+  statusRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden' || loading.value) return
+    fetchTrips()
+    if (currentView.value === 'list') fetchTripList()
+  }, 60_000)
 })
 </script>
 
@@ -143,22 +197,18 @@ onBeforeUnmount(() => {
   <div class="flex flex-col gap-page">
     <div class="page-header">
       <div class="page-header-copy">
-        <h1 class="text-page-title">Trip Schedule</h1>
-        <p class="mt-1 text-small text-ink-muted">View scheduled trips and allocation details</p>
+        <h1 class="text-page-title">{{ driverMode ? 'My Trip Calendar' : 'Trip Schedule' }}</h1>
+        <p class="mt-1 text-small text-ink-muted">
+          {{ driverMode ? 'Calendar of trips assigned to you.' : 'View trips and allocations.' }}
+        </p>
       </div>
       <div class="page-actions">
-        <RefreshButton :loading="loading" label="Refresh trip schedule" @click="fetchTrips" />
+        <RefreshButton
+          :loading="loading"
+          :label="driverMode ? 'Refresh my trip calendar' : 'Refresh trip schedule'"
+          @click="fetchTrips"
+        />
       </div>
-    </div>
-
-    <SegmentedControl v-model="currentTripType" :options="typeOptions" label="Trip type" />
-    <SegmentedControl v-model="currentView" :options="viewOptions" label="Schedule view" />
-
-    <div v-if="currentView === 'list'" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <BaseInput v-model="listSearch" type="search" placeholder="Search trips..." />
-      <BaseSelect v-model="listStatus" :options="listStatusOptions" placeholder="All statuses" allow-empty />
-      <BaseSelect v-model="listMonth" :options="MONTH_OPTIONS" placeholder="All months" allow-empty />
-      <BaseSelect v-model="listYear" :options="YEAR_OPTIONS" placeholder="All years" allow-empty />
     </div>
 
     <LoadError :message="loadError" @retry="fetchTrips" />
@@ -170,6 +220,23 @@ onBeforeUnmount(() => {
       :new-count="newTripCount"
       @open-unviewed="showFirstUnviewedTrip"
     />
+
+    <SegmentedControl v-model="currentView" :options="viewOptions" label="Schedule view" />
+
+    <!-- Filters: same layout as the other modules. Search and the dropdowns apply to the list view. -->
+    <BaseCard>
+      <div class="flex flex-col gap-3">
+        <BaseInput v-if="currentView === 'list'" v-model="listSearch" type="search" placeholder="Search trips..." />
+        <SegmentedControl v-model="currentTripType" :options="typeOptions" label="Trip type" />
+        <div v-if="currentView === 'list'" class="filter-grid">
+          <BaseSelect v-model="listStatus" :options="listStatusOptions" placeholder="All statuses" allow-empty />
+          <template v-if="!driverMode">
+            <BaseSelect v-model="listVehicle" :options="vehicleOptions" placeholder="All vehicles" allow-empty />
+            <BaseSelect v-model="listDriver" :options="driverOptions" placeholder="All drivers" allow-empty />
+          </template>
+        </div>
+      </div>
+    </BaseCard>
 
     <div v-if="loading" class="flex justify-center p-12" aria-label="Loading trip schedule">
       <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
@@ -241,8 +308,10 @@ onBeforeUnmount(() => {
       :date-label="activeDateLabel"
       :rows="tripDetailRows"
       :is-new-trip="isNewTrip"
+      can-update-status
       @select-trip="selectModalTrip"
       @close="closeTripModal"
+      @status-updated="onStatusUpdated"
     />
   </div>
 </template>

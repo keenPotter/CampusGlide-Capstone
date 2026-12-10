@@ -14,6 +14,71 @@ class TripViewedStateTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_driver_can_view_only_trips_assigned_to_them(): void
+    {
+        $driver = $this->makeDriver([
+            'first_name' => 'Assigned',
+            'last_name' => 'Driver',
+            'license_number' => 'VIEW-DRIVER-001',
+            'license_expiry_date' => '2030-12-31',
+            'is_active' => true,
+        ], account: false);
+        $otherDriver = $this->makeDriver([
+            'first_name' => 'Other',
+            'last_name' => 'Driver',
+            'license_number' => 'VIEW-DRIVER-002',
+            'license_expiry_date' => '2030-12-31',
+            'is_active' => true,
+        ]);
+        $driverUser = User::factory()->create([
+            'role' => 'driver',
+            'driver_id' => $driver->id,
+        ]);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'VIEW-DRIVER-VEHICLE',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+        ]);
+        $makeTrip = function (Driver $assignedDriver, string $destination) use ($vehicle): Trip {
+            $request = VehicleRequest::factory()->create(['status' => 'approved', 'destination' => $destination]);
+
+            return Trip::create([
+                'vehicle_request_id' => $request->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $assignedDriver->id,
+                'trip_date' => $request->trip_date,
+                'departure_time' => $request->departure_time,
+                'estimated_return_time' => $request->estimated_return_time,
+                'destination' => $destination,
+                'purpose' => $request->purpose,
+                'trip_status' => 'scheduled',
+            ]);
+        };
+        $assignedTrip = $makeTrip($driver, 'Assigned destination');
+        $otherTrip = $makeTrip($otherDriver, 'Other destination');
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->getJson('/api/trip-views')
+            ->assertOk()
+            ->assertJsonPath('trip_ids', []);
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->postJson("/api/trips/{$assignedTrip->id}/view")
+            ->assertOk()
+            ->assertJsonPath('trip_id', $assignedTrip->id);
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->getJson('/api/trip-views')
+            ->assertOk()
+            ->assertJsonPath('trip_ids', [$assignedTrip->id]);
+
+        $this->actingAs($driverUser, 'sanctum')
+            ->postJson("/api/trips/{$otherTrip->id}/view")
+            ->assertForbidden();
+
+        $this->assertDatabaseCount('trip_views', 1);
+    }
+
     public function test_viewed_trip_state_is_persisted_per_user_and_idempotent(): void
     {
         /** @var User $administrator */
@@ -23,7 +88,7 @@ class TripViewedStateTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'VIEW-LICENSE-001',

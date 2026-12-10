@@ -10,7 +10,7 @@ class UpdateMaintenanceLogRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('administrator') ?? false;
+        return $this->user()?->hasRole('super_admin', 'administrator', 'staff') ?? false;
     }
 
     // If only next_due_date is sent, compare it with the saved maintenance date.
@@ -32,7 +32,7 @@ class UpdateMaintenanceLogRequest extends FormRequest
             'maintenance_category' => ['sometimes', Rule::in(['preventive', 'corrective'])],
             'description' => ['nullable', 'string', 'max:500'],
             'date_performed' => ['sometimes', 'date'],
-            'cost' => ['nullable', 'numeric', 'min:0'],
+            'cost' => ['nullable', 'decimal:0,2', 'min:0'],
             'next_due_date' => ['nullable', 'date', 'after_or_equal:date_performed'],
             'status' => ['sometimes', Rule::in(VehicleMaintenance::STATUSES)],
         ];

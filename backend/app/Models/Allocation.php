@@ -7,8 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Audit record of who assigned which vehicle and driver to a trip, and when.
- * It points to an existing `trips` row. The live status is kept in Trip::trip_status.
+ * Audit record of who allocated a trip and when. Vehicle and driver assignments
+ * are stored on the linked trip; the live status is kept in Trip::trip_status.
  */
 class Allocation extends Model
 {
@@ -16,8 +16,6 @@ class Allocation extends Model
 
     protected $fillable = [
         'trip_id',
-        'vehicle_id',
-        'driver_id',
         'allocated_by',
         'allocation_date',
         'notes',
@@ -34,17 +32,6 @@ class Allocation extends Model
     public function trip()
     {
         return $this->belongsTo(Trip::class);
-    }
-
-    public function vehicle()
-    {
-        return $this->belongsTo(Vehicle::class);
-    }
-
-    // driver_id points to drivers.id (not users.id)
-    public function driver()
-    {
-        return $this->belongsTo(Driver::class);
     }
 
     public function allocatedBy()

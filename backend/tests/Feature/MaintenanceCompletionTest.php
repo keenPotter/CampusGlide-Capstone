@@ -35,12 +35,11 @@ class MaintenanceCompletionTest extends TestCase
             'next_due_date' => $nextDueDate,
             'status' => 'completed',
         ]);
-        $this->assertDatabaseHas('vehicles', [
-            'id' => $vehicle->id,
-            'status' => 'available',
-            'last_maintenance_date' => now()->toDateString(),
-            'next_maintenance_date' => $nextDueDate,
-        ]);
+        // The vehicle's maintenance dates are read from its logs (not copied onto the vehicle).
+        $vehicle = $vehicle->fresh();
+        $this->assertSame('available', $vehicle->status);
+        $this->assertSame(now()->toDateString(), $vehicle->last_maintenance_date?->toDateString());
+        $this->assertSame($nextDueDate, $vehicle->next_maintenance_date?->toDateString());
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $administrator->id,
             'action' => 'COMPLETE_MAINTENANCE',
@@ -90,7 +89,7 @@ class MaintenanceCompletionTest extends TestCase
 
     public function test_completion_does_not_change_a_vehicle_out_of_another_status(): void
     {
-        $vehicle = $this->createVehicle('in_use');
+        $vehicle = $this->createVehicle('available');
         $log = $this->createLog($vehicle);
 
         $this->actingAs($this->createAdministrator(), 'sanctum')
@@ -99,7 +98,7 @@ class MaintenanceCompletionTest extends TestCase
 
         $this->assertDatabaseHas('vehicles', [
             'id' => $vehicle->id,
-            'status' => 'in_use',
+            'status' => 'available',
         ]);
     }
 

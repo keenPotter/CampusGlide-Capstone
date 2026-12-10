@@ -14,21 +14,23 @@ export const useNotificationStore = defineStore('notifications', {
     needsAllocation: 0,
     // Faculty requests to change the date of a trip.
     pendingDateChanges: 0,
+    // Shared trip requests and reports I have not opened yet.
+    unreadShares: 0,
   }),
 
   getters: {
-    allocationAttention: (state) => state.needsAllocation + state.pendingDateChanges,
     total: (state) =>
       state.pendingRequests +
       state.openMaintenance +
       state.needsAllocation +
-      state.pendingDateChanges,
+      state.pendingDateChanges +
+      state.unreadShares,
   },
 
   actions: {
-    // One small request gets all four numbers. The sidebar numbers are shown to administrators only.
+    // One small request gets all four operational numbers.
     refresh() {
-      if (!useAuthStore().isAdministrator) return Promise.resolve()
+      if (!useAuthStore().isAdministratorOrStaff) return Promise.resolve()
       if (running) return running
 
       running = api
@@ -39,6 +41,7 @@ export const useNotificationStore = defineStore('notifications', {
           this.openMaintenance = summary.open_maintenance ?? 0
           this.needsAllocation = summary.needs_allocation ?? 0
           this.pendingDateChanges = summary.pending_date_changes ?? 0
+          this.unreadShares = summary.unread_shares ?? 0
         })
         // If the request fails, the old numbers stay on the screen.
         .catch(() => {})
@@ -54,6 +57,7 @@ export const useNotificationStore = defineStore('notifications', {
       this.openMaintenance = 0
       this.needsAllocation = 0
       this.pendingDateChanges = 0
+      this.unreadShares = 0
     },
   },
 })

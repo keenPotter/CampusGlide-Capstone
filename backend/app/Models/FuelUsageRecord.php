@@ -15,7 +15,7 @@ class FuelUsageRecord extends Model
         'fuel_used', 'end_trip_balance',
         'riv_no', 'riv_date', 'or_no', 'or_date',
         'lubricating_oil', 'diesel_water', 'gear_oil',
-        'brake_fluid', 'flushing_oil', 'grease', 'drivers',
+        'brake_fluid', 'flushing_oil', 'grease', 'driver_id',
     ];
 
     protected function casts(): array
@@ -46,5 +46,11 @@ class FuelUsageRecord extends Model
     public function trip()
     {
         return $this->belongsTo(Trip::class);
+    }
+
+    /** The driver who actually drove (from the paper form; may differ from the trip's assigned driver). */
+    public function driver()
+    {
+        return $this->belongsTo(Driver::class);
     }
 }

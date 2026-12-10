@@ -6,8 +6,8 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * One trip per approved request. The trip details (date, times, destination, purpose)
- * are copied from the request, so the two always match.
+ * One trip per approved request. The trip's schedule (date and times) starts as the request's;
+ * its destination and purpose are read from the request and are not stored on the trip.
  * The vehicle and driver are assigned when the request is approved,
  * so every approved request already has a trip.
  *
@@ -68,8 +68,6 @@ class TripSeeder extends Seeder
                 'trip_date' => $request->trip_date,
                 'departure_time' => $request->departure_time,
                 'estimated_return_time' => $request->estimated_return_time,
-                'destination' => $request->destination,
-                'purpose' => $request->purpose,
                 'trip_status' => $status,
                 'actual_departure_time' => $departed,
                 'actual_return_time' => $returned,

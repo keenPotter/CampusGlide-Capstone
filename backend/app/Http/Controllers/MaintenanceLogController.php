@@ -6,11 +6,16 @@ use App\Http\Requests\StoreMaintenanceLogRequest;
 use App\Http\Requests\UpdateMaintenanceLogRequest;
 use App\Http\Resources\MaintenanceLogResource;
 use App\Models\VehicleMaintenance;
+use App\Services\AllocationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class MaintenanceLogController extends Controller
 {
+    public function __construct(private AllocationService $allocations)
+    {
+    }
+
     private const VEHICLE_COLUMNS = 'vehicle:id,plate_number,vehicle_model,mileage,status';
 
     /**
@@ -31,6 +36,11 @@ class MaintenanceLogController extends Controller
         $request->validate([
             'month' => ['nullable', 'integer', 'between:1,12'],
             'year' => ['nullable', 'integer', 'between:1900,2200'],
+            'month_from' => ['nullable', 'integer', 'between:1,12'],
+            'month_to' => ['nullable', 'integer', 'between:1,12'],
+            'year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'year_to' => ['nullable', 'integer', 'between:1900,2200'],
+            'sort' => ['nullable', 'in:date,created'],
         ]);
 
         $query = VehicleMaintenance::query()->with(self::VEHICLE_COLUMNS);
@@ -69,10 +79,20 @@ class MaintenanceLogController extends Controller
 
         if ($request->filled('year')) {
             $query->whereYear('maintenance_date', $request->query('year'));
+        } elseif ($request->filled('year_from')) {
+            $query->whereYear('maintenance_date', '>=', $request->query('year_from'));
+        }
+        if ($request->filled('year_to') && !$request->filled('year')) {
+            $query->whereYear('maintenance_date', '<=', $request->query('year_to'));
         }
 
         if ($request->filled('month')) {
             $query->whereMonth('maintenance_date', $request->query('month'));
+        } elseif ($request->filled('month_from')) {
+            $query->whereMonth('maintenance_date', '>=', $request->query('month_from'));
+        }
+        if ($request->filled('month_to') && !$request->filled('month')) {
+            $query->whereMonth('maintenance_date', '<=', $request->query('month_to'));
         }
 
         $summaryQuery = VehicleMaintenance::query();
@@ -87,15 +107,29 @@ class MaintenanceLogController extends Controller
                 ->whereDate('maintenance_date', '<', $today)->count(),
         ];
 
+        // Totals for the current filters (used by the Maintenance report on the Reports page).
+        $results = [
+            'total' => (clone $query)->count(),
+            'completed' => (clone $query)->where('status', 'completed')->count(),
+            'completed_cost' => (float) (clone $query)->where('status', 'completed')->sum('cost'),
+        ];
+
+        // The report lists records by maintenance date; the Maintenance page by newest entry.
+        if ($request->query('sort') === 'date') {
+            $query->orderByDesc('maintenance_date');
+        }
+
         $perPage = min(max((int) $request->query('per_page', 10), 1), 100);
         $page = $query
-            ->orderByRaw("CASE WHEN status = 'in_progress' THEN 0 WHEN status = 'scheduled' AND maintenance_date >= ? THEN 1 WHEN status = 'scheduled' THEN 2 WHEN status = 'cancelled' THEN 3 WHEN status = 'completed' THEN 4 ELSE 5 END", [$today])
-            ->orderByRaw("CASE WHEN status IN ('cancelled', 'completed') THEN maintenance_date END DESC")
-            ->orderBy('maintenance_date')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->paginate($perPage)
             ->appends($request->query());
 
-        return MaintenanceLogResource::collection($page)->additional(['summary' => $summary]);
+        return MaintenanceLogResource::collection($page)->additional([
+            'summary' => $summary,
+            'results' => $results,
+        ]);
     }
 
     /**
@@ -111,10 +145,16 @@ class MaintenanceLogController extends Controller
         }
 
         $log = DB::transaction(function () use ($columns, $isCompleted) {
+            if (in_array($columns['status'], VehicleMaintenance::BLOCKING_STATUSES, true)) {
+                $this->allocations->assertMaintenanceDateDoesNotOverlapTrip(
+                    (int) $columns['vehicle_id'],
+                    $columns['maintenance_date']
+                );
+            }
+
             $log = VehicleMaintenance::create($columns);
             $log->load(self::VEHICLE_COLUMNS);
 
-            $this->syncVehicleDates($log);
 
             if ($isCompleted) {
                 $this->restoreVehicleAvailability($log);
@@ -141,11 +181,19 @@ class MaintenanceLogController extends Controller
             $columns['completion_date'] = now()->toDateString();
         }
 
-        DB::transaction(function () use ($maintenanceLog, $columns, $isCompleting) {
+        $vehicleId = (int) ($columns['vehicle_id'] ?? $maintenanceLog->vehicle_id);
+        $maintenanceDate = $columns['maintenance_date']
+            ?? $maintenanceLog->maintenance_date->toDateString();
+        $status = $columns['status'] ?? $maintenanceLog->status;
+
+        DB::transaction(function () use ($maintenanceLog, $columns, $isCompleting, $vehicleId, $maintenanceDate, $status) {
+            if (in_array($status, VehicleMaintenance::BLOCKING_STATUSES, true)) {
+                $this->allocations->assertMaintenanceDateDoesNotOverlapTrip($vehicleId, $maintenanceDate);
+            }
+
             $maintenanceLog->update($columns);
             $maintenanceLog->load(self::VEHICLE_COLUMNS);
 
-            $this->syncVehicleDates($maintenanceLog);
 
             if ($isCompleting) {
                 $this->restoreVehicleAvailability($maintenanceLog);
@@ -167,22 +215,6 @@ class MaintenanceLogController extends Controller
         }
 
         return $columns;
-    }
-
-    /**
-     * Keep the vehicle's own maintenance dates in sync,
-     * but only when this log is the vehicle's latest one.
-     */
-    private function syncVehicleDates(VehicleMaintenance $log): void
-    {
-        $vehicle = $log->vehicle;
-
-        if ($vehicle->latestMaintenanceLog?->is($log)) {
-            $vehicle->update([
-                'last_maintenance_date' => ($log->completion_date ?? $log->maintenance_date)->toDateString(),
-                'next_maintenance_date' => $log->next_due_date?->toDateString(),
-            ]);
-        }
     }
 
     private function restoreVehicleAvailability(VehicleMaintenance $log): void

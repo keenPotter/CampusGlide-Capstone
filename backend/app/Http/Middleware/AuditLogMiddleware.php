@@ -36,6 +36,10 @@ class AuditLogMiddleware
                     ? 'COMPLETE_MAINTENANCE'
                     : $action;
 
+                if ($action === 'CREATE_ALLOCATION' && $request->boolean('approve_request')) {
+                    $effectiveAction = 'APPROVE_AND_ALLOCATE_REQUEST';
+                }
+
                 $this->auditLogger->logAction(
                     $request,
                     $effectiveAction,

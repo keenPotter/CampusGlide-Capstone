@@ -5,7 +5,7 @@ export const MONTH_OPTIONS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ].map((label, index) => ({
-  value: String(index + 1).padStart(2, '0'),
+  value: String(index + 1),
   label,
 }))
 
@@ -30,6 +30,12 @@ export function parseDate(value) {
   if (!value) return new Date(NaN)
   const [year, month, day] = String(value).slice(0, 10).split('-').map(Number)
   return new Date(year, month - 1, day)
+}
+
+export function requestDisplayStatus(request) {
+  return request?.status === 'approved' && request?.trip_status === 'completed'
+    ? 'completed'
+    : request?.status
 }
 
 export function formatDate(value) {
@@ -105,14 +111,21 @@ export function formatMoney(value) {
 }
 
 export const ROLE_LABELS = {
-  administrator: 'Administrator',
-  faculty: 'User',
+  super_admin: 'Super Admin',
+  administrator: 'Admin',
+  faculty: 'Faculty / Requester',
   staff: 'Staff',
+  driver: 'Driver',
 }
 
 export const TRIP_TYPE_LABELS = {
   inclusive: 'Inclusive',
   exclusive: 'Exclusive',
+}
+
+export const TRIP_TYPE_DESCRIPTIONS = {
+  inclusive: 'Inclusive (Inside Nueva Vizcaya)',
+  exclusive: 'Exclusive (Outside Nueva Vizcaya)',
 }
 
 export const STATUS_LABELS = {
@@ -128,6 +141,8 @@ export const STATUS_LABELS = {
   overdue: 'Overdue',
   completed: 'Completed',
   cancelled: 'Cancelled',
+  // Date change requests not decided by the day before the trip
+  expired: 'Expired',
 }
 
 export const MAINTENANCE_TYPES = [
@@ -138,3 +153,8 @@ export const MAINTENANCE_TYPES = [
   { value: 'tire_service', label: 'Tire service' },
   { value: 'other', label: 'Other' },
 ]
+/** One vehicle label used on every page: "Toyota Vios · AEF 6098". */
+export function vehicleLabel(vehicle) {
+  if (!vehicle) return '—'
+  return [vehicle.vehicle_model ?? vehicle.model, vehicle.plate_number].filter(Boolean).join(' · ') || '—'
+}

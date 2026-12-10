@@ -1,6 +1,8 @@
 <script setup>
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
+import BaseTextarea from '@/components/ui/BaseTextarea.vue'
+import { TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 
 defineProps({
   form: { type: Object, required: true },
@@ -8,8 +10,8 @@ defineProps({
 })
 
 const tripTypes = [
-  { value: 'inclusive', label: 'Inclusive (Inside Nueva Vizcaya)' },
-  { value: 'exclusive', label: 'Exclusive (Outside Nueva Vizcaya)' },
+  { value: 'inclusive', label: TRIP_TYPE_DESCRIPTIONS.inclusive },
+  { value: 'exclusive', label: TRIP_TYPE_DESCRIPTIONS.exclusive },
 ]
 </script>
 
@@ -55,8 +57,9 @@ const tripTypes = [
 
     <BaseSelect
       v-model="form.trip_type"
-      label="Days of travel"
+      label="Trip type"
       :options="tripTypes"
+      placeholder="Select trip type"
       :error="errors.trip_type"
       required
     />
@@ -66,6 +69,7 @@ const tripTypes = [
       label="Number of passengers"
       type="number"
       min="1"
+      step="1"
       :error="errors.number_of_passengers"
       required
     />
@@ -82,12 +86,13 @@ const tripTypes = [
       v-model="form.estimated_return_time"
       label="Estimated return time"
       type="time"
+      :min="form.trip_end_date === form.trip_date ? form.departure_time : undefined"
       :error="errors.estimated_return_time"
       required
     />
 
     <div class="sm:col-span-2">
-      <BaseInput
+      <BaseTextarea
         v-model="form.passengers"
         label="Authorized passenger(s)"
         placeholder="e.g. All fund administrators"

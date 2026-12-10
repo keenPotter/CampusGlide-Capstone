@@ -16,7 +16,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_staff_cannot_mutate_allocations_or_approve_requests(): void
+    public function test_staff_cannot_manage_accounts_or_audit_logs(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $administrator = User::factory()->create(['role' => 'administrator']);
@@ -24,21 +24,14 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $driverCount = Driver::count();
         $vehicleCount = Vehicle::count();
 
-        $mutations = [
-            ['PUT', "/api/allocations/{$allocation->id}", ['trip_status' => 'completed']],
-            ['POST', "/api/allocations/{$allocation->id}/reschedule", []],
-            ['POST', "/api/reschedule-requests/{$rescheduleRequest->id}/approve", []],
-            ['POST', "/api/reschedule-requests/{$rescheduleRequest->id}/disapprove", []],
-            ['POST', '/api/allocations', []],
-            ['POST', "/api/allocations/{$allocation->id}/cancel", []],
-            ['POST', '/api/allocation-drivers', []],
-            ['POST', '/api/allocation-vehicles', []],
-            ['PATCH', "/api/vehicle-requests/{$vehicleRequest->id}/status", []],
-            ['POST', '/api/vehicle-requests/on-site', []],
+        $forbiddenRoutes = [
+            ['GET', '/api/users', []],
             ['DELETE', "/api/users/{$administrator->id}", []],
+            ['POST', '/api/register', []],
+            ['GET', '/api/audit-logs', []],
         ];
 
-        foreach ($mutations as [$method, $uri, $payload]) {
+        foreach ($forbiddenRoutes as [$method, $uri, $payload]) {
             $this->actingAs($staff, 'sanctum')
                 ->json($method, $uri, $payload)
                 ->assertForbidden();
@@ -50,11 +43,193 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $this->assertSame($vehicleCount, Vehicle::count());
     }
 
-    public function test_staff_can_view_and_send_an_approved_trip_ticket_to_an_administrator(): void
+    public function test_staff_cannot_approve_vehicle_requests_but_can_allocate_approved_trips(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $pendingRequest = VehicleRequest::factory()->create([
+            'status' => 'pending',
+            'trip_date' => now()->addDays(2)->toDateString(),
+            'trip_end_date' => now()->addDays(2)->toDateString(),
+        ]);
+        $allocationRequest = VehicleRequest::factory()->create([
+            'status' => 'approved',
+            'trip_date' => now()->addDays(3)->toDateString(),
+            'trip_end_date' => now()->addDays(3)->toDateString(),
+        ]);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'STAFF-002',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $driver = $this->makeDriver([
+            'first_name' => 'Staff',
+            'last_name' => 'Driver',
+            'license_number' => 'STAFF-LICENSE-002',
+            'license_expiry_date' => '2030-12-31',
+            'is_available' => true,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->patchJson("/api/vehicle-requests/{$pendingRequest->id}/status", [
+                'status' => 'approved',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $allocationRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+                'approve_request' => false,
+            ])
+            ->assertCreated();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $pendingRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+                'approve_request' => true,
+            ])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('vehicle_requests', [
+            'id' => $pendingRequest->id,
+            'status' => 'pending',
+        ]);
+        $this->assertDatabaseHas('vehicle_requests', [
+            'id' => $allocationRequest->id,
+            'status' => 'approved',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/maintenance-logs', [
+                'vehicle_id' => $vehicle->id,
+                'type' => 'inspection',
+                'date_performed' => now()->toDateString(),
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_staff_can_review_date_change_requests(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        [, , , $rescheduleRequest] = $this->createScheduledAllocation($administrator);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/reschedule-requests?status=pending')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $rescheduleRequest->id]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson("/api/reschedule-requests/{$rescheduleRequest->id}/disapprove", [
+                'admin_reason' => 'The vehicle is not available on the new date.',
+            ])
+            ->assertOk();
+
+        $this->assertSame('disapproved', $rescheduleRequest->fresh()->status);
+    }
+
+    public function test_staff_can_reassign_an_allocated_trip(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $administrator = User::factory()->create(['role' => 'administrator']);
         [, $trip, $allocation] = $this->createScheduledAllocation($administrator);
+        $replacementVehicle = Vehicle::create([
+            'plate_number' => 'STAFF-REASSIGN-001',
+            'vehicle_model' => 'Replacement Van',
+            'vehicle_type' => 'van',
+        ]);
+        $replacementDriver = $this->makeDriver([
+            'first_name' => 'Replacement',
+            'last_name' => 'Driver',
+            'license_number' => 'STAFF-REASSIGN-LICENSE-001',
+            'license_expiry_date' => '2030-12-31',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson("/api/allocations/{$allocation->id}", [
+                'vehicle_id' => $replacementVehicle->id,
+                'driver_id' => $replacementDriver->id,
+            ])
+            ->assertOk();
+
+        $this->assertSame($replacementVehicle->id, $trip->fresh()->vehicle_id);
+        $this->assertSame($replacementDriver->id, $trip->fresh()->driver_id);
+    }
+
+    public function test_only_super_admin_can_add_edit_and_remove_vehicles_and_drivers(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        $vehicle = Vehicle::create([
+            'plate_number' => 'FLEET-ROLE-001',
+            'vehicle_model' => 'Support Van',
+            'vehicle_type' => 'van',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $driver = $this->makeDriver([
+            'first_name' => 'Fleet',
+            'last_name' => 'Support',
+            'license_number' => 'FLEET-ROLE-LICENSE-001',
+            'license_expiry_date' => '2030-12-31',
+            'is_active' => true,
+        ]);
+
+        foreach ([$staff, $administrator] as $operator) {
+            $this->actingAs($operator, 'sanctum')
+                ->postJson('/api/allocation-vehicles', [
+                    'plate_number' => 'FLEET-ROLE-002',
+                    'vehicle_model' => 'Second Van',
+                    'capacity' => 12,
+                ])
+                ->assertForbidden();
+            $this->actingAs($operator, 'sanctum')
+                ->putJson("/api/allocation-vehicles/{$vehicle->id}", [
+                    'plate_number' => $vehicle->plate_number,
+                    'vehicle_model' => 'Updated Van',
+                    'capacity' => 12,
+                ])
+                ->assertForbidden();
+            $this->actingAs($operator, 'sanctum')
+                ->postJson('/api/allocation-vehicles/remove', ['ids' => [$vehicle->id]])
+                ->assertForbidden();
+        }
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->putJson("/api/allocation-vehicles/{$vehicle->id}", [
+                'plate_number' => $vehicle->plate_number,
+                'vehicle_model' => 'Updated Van',
+                'capacity' => 12,
+            ])
+            ->assertOk();
+        $this->actingAs($superAdmin, 'sanctum')
+            ->postJson('/api/allocation-vehicles/remove', ['ids' => [$vehicle->id]])
+            ->assertOk();
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'REMOVE_VEHICLES',
+            'target_table' => 'vehicles',
+            'target_id' => (string) $vehicle->id,
+        ]);
+    }
+
+    public function test_staff_can_send_approved_trip_tickets_to_admins_and_super_admins(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        [, $trip, $allocation] = $this->createScheduledAllocation($administrator);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/admins')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['id' => $superAdmin->id, 'name' => $superAdmin->full_name]);
 
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/allocations')
@@ -87,11 +262,68 @@ class StaffReadOnlyAuthorizationTest extends TestCase
                 'recipient_id' => $administrator->id,
             ])
             ->assertCreated();
+        $this->postJson('/api/trip-request-shares', [
+            'allocation_id' => $allocation->id,
+            'recipient_id' => $superAdmin->id,
+        ])->assertCreated();
 
-        $this->assertDatabaseHas('trip_request_shares', [
+        $this->assertDatabaseHas('shares', [
+            'share_type' => 'trip_request',
             'allocation_id' => $allocation->id,
             'sender_id' => $staff->id,
             'recipient_id' => $administrator->id,
+        ]);
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->getJson('/api/trip-request-shares')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.sender.id', $staff->id)
+            ->assertJsonPath('data.0.allocation.id', $allocation->id);
+    }
+
+    public function test_trip_request_inbox_is_paginated_and_recipients_can_remove_shares(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        [, , $allocation] = $this->createScheduledAllocation($administrator);
+
+        foreach (range(1, 4) as $index) {
+            $this->actingAs($staff, 'sanctum')
+                ->postJson('/api/trip-request-shares', [
+                    'allocation_id' => $allocation->id,
+                    'recipient_id' => $superAdmin->id,
+                ])
+                ->assertCreated();
+        }
+
+        $inbox = $this->actingAs($superAdmin, 'sanctum')
+            ->getJson('/api/trip-request-shares?per_page=3')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.total', 4)
+            ->assertJsonPath('meta.per_page', 3);
+
+        $shareId = $inbox->json('data.0.id');
+
+        $this->actingAs($staff, 'sanctum')
+            ->deleteJson("/api/trip-request-shares/{$shareId}")
+            ->assertNotFound();
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->deleteJson("/api/trip-request-shares/{$shareId}")
+            ->assertOk();
+
+        $this->getJson('/api/trip-request-shares?per_page=3')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.total', 3);
+
+        $this->assertDatabaseMissing('shares', [
+            'share_type' => 'trip_request',
+            'id' => $shareId,
+            'dismissed_at' => null,
         ]);
     }
 
@@ -105,7 +337,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'STAFF-LICENSE-001',
@@ -129,8 +361,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         ]);
         $allocation = Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);

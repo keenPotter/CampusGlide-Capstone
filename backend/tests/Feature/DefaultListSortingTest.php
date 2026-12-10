@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Allocation;
 use App\Models\Driver;
+use App\Models\RescheduleRequest;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -16,78 +17,120 @@ class DefaultListSortingTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_vehicle_requests_are_newest_first_for_admin_staff_and_faculty(): void
+    public function test_vehicle_requests_are_ordered_by_most_recent_submission_first(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);
         $staff = User::factory()->create(['role' => 'staff']);
         $faculty = User::factory()->create(['role' => 'faculty']);
 
-        $olderFacultyRequest = VehicleRequest::factory()->create([
-            'requester_id' => $faculty->id,
-            'status' => 'pending',
-            'trip_date' => now()->addDay()->toDateString(),
-        ]);
-        $newerFacultyRequest = VehicleRequest::factory()->create([
+        $pendingLater = VehicleRequest::factory()->create([
             'requester_id' => $faculty->id,
             'status' => 'pending',
             'trip_date' => now()->addDays(20)->toDateString(),
+            'created_at' => now()->subDays(3),
         ]);
-        $onSiteRequest = VehicleRequest::factory()->create([
+        $pendingSooner = VehicleRequest::factory()->create([
+            'requester_id' => $faculty->id,
+            'status' => 'pending',
+            'trip_date' => now()->addDays(10)->toDateString(),
+            'created_at' => now()->subDay(),
+        ]);
+        $approvedRequest = VehicleRequest::factory()->create([
+            'requester_id' => $faculty->id,
+            'status' => 'approved',
+            'trip_date' => now()->addDays(2)->toDateString(),
+            'created_at' => now()->subDays(2),
+        ]);
+        $disapprovedRequest = VehicleRequest::factory()->create([
             'requester_id' => null,
             'booking_source' => VehicleRequest::SOURCE_ON_SITE,
             'requester_name' => 'On-Site Requester',
-            'status' => 'pending',
+            'requester_department' => 'Testing',
+            'requester_contact' => '09123456789',
+            'status' => 'disapproved',
+            'trip_date' => now()->addDay()->toDateString(),
+            'created_at' => now(),
         ]);
-
-        DB::table('vehicle_requests')->where('id', $olderFacultyRequest->id)
-            ->update(['created_at' => now()->subDays(2)]);
-        DB::table('vehicle_requests')->where('id', $newerFacultyRequest->id)
-            ->update(['created_at' => now()->subDay()]);
-        DB::table('vehicle_requests')->where('id', $onSiteRequest->id)
-            ->update(['created_at' => now()]);
 
         foreach ([$administrator, $staff] as $user) {
             $this->actingAs($user, 'sanctum')
                 ->getJson('/api/vehicle-requests')
                 ->assertOk()
-                ->assertJsonPath('data.0.id', $onSiteRequest->id)
-                ->assertJsonPath('data.1.id', $newerFacultyRequest->id);
+                ->assertJsonPath('data.0.id', $disapprovedRequest->id)
+                ->assertJsonPath('data.1.id', $pendingSooner->id)
+                ->assertJsonPath('data.2.id', $approvedRequest->id)
+                ->assertJsonPath('data.3.id', $pendingLater->id);
         }
 
         $this->actingAs($faculty, 'sanctum')
             ->getJson('/api/vehicle-requests')
             ->assertOk()
-            ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.id', $newerFacultyRequest->id)
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.id', $pendingSooner->id)
+            ->assertJsonPath('data.1.id', $approvedRequest->id)
+            ->assertJsonPath('data.2.id', $pendingLater->id)
             ->assertJsonPath('data.0.booking_source', VehicleRequest::SOURCE_ONLINE)
-            ->assertJsonPath('data.1.id', $olderFacultyRequest->id);
+            ->assertJsonPath('data.1.booking_source', VehicleRequest::SOURCE_ONLINE);
     }
 
-    public function test_allocations_default_to_most_recently_updated_and_trips_remain_chronological(): void
+    public function test_allocations_and_trips_are_ordered_by_newest_created_first(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);
-        $recentlyUpdated = $this->createAllocation($administrator, 'OLD', now()->addDays(10));
-        $newlyAllocated = $this->createAllocation($administrator, 'NEW', now()->addDays(3));
+        // Older record has the later trip date, so date ordering would put it last.
+        $older = $this->createAllocation($administrator, 'OLD', now()->addDays(3));
+        $newer = $this->createAllocation($administrator, 'NEW', now()->addDays(10));
 
-        DB::table('allocations')->where('id', $recentlyUpdated->id)->update([
-            'allocation_date' => now()->subDay(),
+        // An edit to the older allocation must not move it to the top.
+        DB::table('allocations')->where('id', $older->id)->update([
+            'created_at' => now()->subDay(),
             'updated_at' => now()->addMinutes(2),
         ]);
-        DB::table('allocations')->where('id', $newlyAllocated->id)->update([
-            'allocation_date' => now(),
-            'updated_at' => now(),
-        ]);
+        DB::table('trips')->where('id', $older->trip_id)->update(['created_at' => now()->subDay()]);
 
         $this->actingAs($administrator, 'sanctum')
             ->getJson('/api/allocations?per_page=100')
             ->assertOk()
-            ->assertJsonPath('data.0.id', $recentlyUpdated->id)
-            ->assertJsonPath('data.1.id', $newlyAllocated->id);
+            ->assertJsonPath('data.0.id', $newer->id)
+            ->assertJsonPath('data.1.id', $older->id);
 
         $this->getJson('/api/trips?per_page=10')
             ->assertOk()
-            ->assertJsonPath('data.0.id', $newlyAllocated->trip_id)
-            ->assertJsonPath('data.1.id', $recentlyUpdated->trip_id);
+            ->assertJsonPath('data.0.id', $newer->trip_id)
+            ->assertJsonPath('data.1.id', $older->trip_id);
+    }
+
+    public function test_pending_date_change_requests_are_ordered_by_newest_submission_first(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $olderAllocation = $this->createAllocation($administrator, 'OLDER-CHANGE', now()->addDays(5));
+        $newerAllocation = $this->createAllocation($administrator, 'NEWER-CHANGE', now()->addDays(20));
+
+        $olderRequest = RescheduleRequest::create([
+            'trip_id' => $olderAllocation->trip_id,
+            'requested_by' => $administrator->id,
+            'old_date' => now()->addDays(5)->toDateString(),
+            'new_date' => now()->addDays(6)->toDateString(),
+            'reason' => 'Older submission',
+            'status' => 'pending',
+        ]);
+        $newerRequest = RescheduleRequest::create([
+            'trip_id' => $newerAllocation->trip_id,
+            'requested_by' => $administrator->id,
+            'old_date' => now()->addDays(20)->toDateString(),
+            'new_date' => now()->addDays(25)->toDateString(),
+            'reason' => 'Newer submission',
+            'status' => 'pending',
+        ]);
+        DB::table('reschedule_requests')->where('id', $olderRequest->id)
+            ->update(['created_at' => now()->subDays(2)]);
+        DB::table('reschedule_requests')->where('id', $newerRequest->id)
+            ->update(['created_at' => now()->subDay()]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/trip-modification-requests?status=pending')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $newerRequest->id)
+            ->assertJsonPath('data.1.id', $olderRequest->id);
     }
 
     private function createAllocation(User $administrator, string $suffix, $tripDate): Allocation
@@ -96,16 +139,16 @@ class DefaultListSortingTest extends TestCase
             'plate_number' => "SORT-{$suffix}",
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'Van',
-            'status' => 'in_use',
+            'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => "Driver {$suffix}",
             'license_number' => "SORT-LICENSE-{$suffix}",
             'license_expiry_date' => now()->addYear()->toDateString(),
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $request = VehicleRequest::factory()->create([
             'status' => 'approved',
@@ -126,8 +169,6 @@ class DefaultListSortingTest extends TestCase
 
         return Allocation::create([
             'trip_id' => $trip->id,
-            'vehicle_id' => $vehicle->id,
-            'driver_id' => $driver->id,
             'allocated_by' => $administrator->id,
             'allocation_date' => now(),
         ]);

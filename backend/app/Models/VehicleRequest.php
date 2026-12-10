@@ -33,7 +33,7 @@ class VehicleRequest extends Model
         'number_of_passengers',
         'status',
         'disapproval_reason',
-        'edit_reason',
+        
         'approved_by',
         'approved_date',
     ];
@@ -62,6 +62,12 @@ class VehicleRequest extends Model
     public function trip()
     {
         return $this->hasOne(Trip::class, 'vehicle_request_id');
+    }
+
+    /** The shared trip this request rides along on, when it was added to one instead of getting its own. */
+    public function ride()
+    {
+        return $this->hasOne(TripRider::class, 'vehicle_request_id');
     }
 
     public function requester()

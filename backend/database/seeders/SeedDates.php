@@ -20,4 +20,17 @@ class SeedDates
     {
         return self::date($days) . ' ' . $time;
     }
+
+    /** The driver profile id of a seeded Driver account, found by the driver's full name. */
+    public static function driverId(?string $name): ?int
+    {
+        if ($name === null) {
+            return null;
+        }
+
+        return \Illuminate\Support\Facades\DB::table('users')
+            ->whereNotNull('driver_id')
+            ->whereRaw("CONCAT(first_name, ' ', last_name) = ?", [$name])
+            ->value('driver_id');
+    }
 }

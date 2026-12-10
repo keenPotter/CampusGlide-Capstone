@@ -13,7 +13,13 @@ class VehicleController extends Controller
      */
     public function index()
     {
-        return VehicleResource::collection(Vehicle::orderBy('plate_number')->get());
+        // Removed vehicles are archived (is_active = false) and leave every vehicle list.
+        return VehicleResource::collection(
+            Vehicle::with('latestMaintenanceLog')
+                ->where('is_active', true)
+                ->orderBy('plate_number')
+                ->get()
+        );
     }
 
     /**

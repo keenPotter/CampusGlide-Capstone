@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
 import { errorMessage, validationErrors } from '@/lib/api'
-import { todayIso, toTimeInput } from '@/lib/format'
+import { todayIso, toTimeInput, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -33,7 +33,7 @@ const form = reactive({
   purpose: '',
   trip_date: todayIso(),
   trip_end_date: todayIso(),
-  trip_type: 'inclusive',
+  trip_type: '',
   departure_time: '07:30',
   estimated_return_time: '17:00',
   passengers: '',
@@ -42,8 +42,8 @@ const form = reactive({
 })
 
 const tripTypes = [
-  { value: 'inclusive', label: 'Inclusive (Inside Nueva Vizcaya)' },
-  { value: 'exclusive', label: 'Exclusive (Outside Nueva Vizcaya)' },
+  { value: 'inclusive', label: TRIP_TYPE_DESCRIPTIONS.inclusive },
+  { value: 'exclusive', label: TRIP_TYPE_DESCRIPTIONS.exclusive },
 ]
 
 onMounted(async () => {
@@ -135,7 +135,7 @@ async function save() {
     <div>
       <h1 class="text-page-title">{{ isEdit ? 'Edit request' : 'Request for use of vehicle' }}</h1>
       <p class="mt-0.5 text-small text-ink-muted">
-        Please accomplish this form three (3) days before travel.
+        Submit at least three days before travel.
       </p>
     </div>
 
@@ -195,7 +195,7 @@ async function save() {
           <div class="sm:col-span-2">
             <BaseSelect
               v-model="form.trip_type"
-              label="Days of travel"
+              label="Trip type"
               :options="tripTypes"
               :error="errors.trip_type"
               required
@@ -214,6 +214,7 @@ async function save() {
             v-model="form.estimated_return_time"
             label="Estimated return time"
             type="time"
+            :min="form.trip_end_date === form.trip_date ? form.departure_time : undefined"
             :error="errors.estimated_return_time"
             required
           />
@@ -237,6 +238,7 @@ async function save() {
             label="Number of passengers"
             type="number"
             min="1"
+            step="1"
             :error="errors.number_of_passengers"
             required
           />

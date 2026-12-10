@@ -23,7 +23,8 @@ class PostTravelReportResource extends JsonResource
             'defects_observed' => $this->defects_observed,
             'defects_incurred' => $this->defects_incurred,
             'remarks' => $this->remarks,
-            'drivers' => $this->drivers,
+            'driver_id' => $this->driver_id,
+            'driver_name' => $this->driver?->full_name,
             'arrival_at' => $this->arrival_at?->toISOString(),
             'created_at' => $this->created_at?->toISOString(),
         ];

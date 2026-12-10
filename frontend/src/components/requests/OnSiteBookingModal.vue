@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import api, { errorMessage, unwrap, validationErrors } from '@/lib/api'
 import { availabilityOptions, conflictOf } from '@/lib/allocations'
-import { todayIso } from '@/lib/format'
+import { todayIso, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import { useNotificationStore } from '@/stores/notifications'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -18,6 +18,10 @@ const props = defineProps({
 const emit = defineEmits(['close', 'submitted'])
 
 const notifications = useNotificationStore()
+const tripTypeOptions = [
+  { value: 'inclusive', label: TRIP_TYPE_DESCRIPTIONS.inclusive },
+  { value: 'exclusive', label: TRIP_TYPE_DESCRIPTIONS.exclusive },
+]
 const form = reactive(createForm())
 const errors = ref({})
 const formError = ref('')
@@ -38,7 +42,10 @@ const scheduleReady = computed(() =>
     && form.trip_end_date >= form.trip_date
     && form.departure_time
     && form.estimated_return_time
-    && form.estimated_return_time > form.departure_time,
+    && (
+      form.trip_end_date > form.trip_date
+      || form.estimated_return_time > form.departure_time
+    ),
   ),
 )
 const assignmentError = computed(() => errors.value.assignment || errors.value.vehicle_id || errors.value.driver_id)
@@ -88,6 +95,7 @@ watch(
     form.trip_end_date,
     form.departure_time,
     form.estimated_return_time,
+    form.number_of_passengers,
   ],
   async () => {
     form.vehicle_id = ''
@@ -116,6 +124,7 @@ async function loadOptions() {
           end_date: form.trip_end_date,
           start_time: form.departure_time,
           end_time: form.estimated_return_time,
+          passengers: Number(form.number_of_passengers) || undefined,
         },
       }),
     )
@@ -160,7 +169,13 @@ async function save() {
   if (form.trip_date && form.trip_end_date && form.trip_end_date < form.trip_date) {
     problems.trip_end_date = 'Return date must be on or after the departure date.'
   }
-  if (form.departure_time && form.estimated_return_time && form.estimated_return_time <= form.departure_time) {
+  if (
+    form.trip_date
+    && form.trip_end_date === form.trip_date
+    && form.departure_time
+    && form.estimated_return_time
+    && form.estimated_return_time <= form.departure_time
+  ) {
     problems.estimated_return_time = 'Return time must be after departure time.'
   }
   if (form.number_of_passengers && Number(form.number_of_passengers) < 1) {
@@ -223,6 +238,10 @@ function closeConflict() {
           id="on-site-requester-name"
           v-model="form.requester_name"
           label="Full Name"
+          input-filter="name"
+          pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+          title="Use letters, spaces, apostrophes, periods, or hyphens."
+          placeholder="e.g. Juan Dela Cruz"
           :error="errors.requester_name"
           required
         />
@@ -230,6 +249,7 @@ function closeConflict() {
           id="on-site-requester-department"
           v-model="form.requester_department"
           label="Office/Department"
+          placeholder="e.g. College of Engineering"
           :error="errors.requester_department"
           required
         />
@@ -237,6 +257,13 @@ function closeConflict() {
           id="on-site-requester-contact"
           v-model="form.requester_contact"
           label="Contact Number"
+          type="tel"
+          input-mode="tel"
+          input-filter="phone"
+          pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+          title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
+          placeholder="e.g. 09XXXXXXXXX"
+          max-length="20"
           :error="errors.requester_contact"
           required
         />
@@ -248,6 +275,7 @@ function closeConflict() {
           id="on-site-destination"
           v-model="form.destination"
           label="Destination"
+          placeholder="e.g. Tuguegarao City"
           :error="errors.destination"
           required
         />
@@ -290,16 +318,14 @@ function closeConflict() {
             v-model="form.estimated_return_time"
             type="time"
             label="Expected Return Time"
+            :min="form.trip_end_date === form.trip_date ? form.departure_time : undefined"
             :error="errors.estimated_return_time"
             required
           />
           <BaseSelect
             v-model="form.trip_type"
-            label="Trip Type"
-            :options="[
-              { value: 'inclusive', label: 'Inclusive' },
-              { value: 'exclusive', label: 'Exclusive' },
-            ]"
+            label="Trip type"
+            :options="tripTypeOptions"
             placeholder="Select trip type"
             :error="errors.trip_type"
             required
@@ -311,14 +337,16 @@ function closeConflict() {
             min="1"
             step="1"
             label="Number of Passengers"
+            placeholder="e.g. 10"
             :error="errors.number_of_passengers"
             required
           />
         </div>
-        <BaseInput
+        <BaseTextarea
           id="on-site-passengers"
           v-model="form.passengers"
           label="Authorized Passengers"
+          placeholder="e.g. All fund administrators"
           hint="Enter the passenger names or group description."
           :error="errors.passengers"
           required

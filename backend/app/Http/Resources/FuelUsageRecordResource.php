@@ -33,7 +33,8 @@ class FuelUsageRecordResource extends JsonResource
             'brake_fluid' => $this->number($this->brake_fluid),
             'flushing_oil' => $this->number($this->flushing_oil),
             'grease' => $this->number($this->grease),
-            'drivers' => $this->drivers,
+            'driver_id' => $this->driver_id,
+            'driver_name' => $this->driver?->full_name,
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

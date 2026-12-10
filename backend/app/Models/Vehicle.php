@@ -9,9 +9,12 @@ class Vehicle extends Model
 {
     use HasFactory;
 
+    /**
+     * Set by hand. Whether the vehicle is on a trip is not stored here; it is read from its
+     * active trips (and their driver status updates).
+     */
     public const STATUSES = [
         'available',
-        'in_use',
         'maintenance',
         'retired',
     ];
@@ -25,18 +28,35 @@ class Vehicle extends Model
         'capacity',
         'mileage',
         'status',
-        'last_maintenance_date',
-        'next_maintenance_date',
         'is_active',
     ];
 
     protected function casts(): array
     {
         return [
-            'last_maintenance_date' => 'date:Y-m-d',
-            'next_maintenance_date' => 'date:Y-m-d',
             'is_active' => 'boolean',
         ];
+    }
+
+    /** Date of the most recent completed maintenance, read from the maintenance logs. */
+    protected function lastMaintenanceDate(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(get: function () {
+            $log = $this->maintenanceLogs()
+                ->where('status', 'completed')
+                ->orderByDesc('maintenance_date')
+                ->first();
+
+            return $log ? ($log->completion_date ?? $log->maintenance_date) : null;
+        });
+    }
+
+    /** Next due date set on the most recent maintenance log. */
+    protected function nextMaintenanceDate(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            get: fn () => $this->latestMaintenanceLog?->next_due_date
+        );
     }
 
     public function maintenanceLogs()

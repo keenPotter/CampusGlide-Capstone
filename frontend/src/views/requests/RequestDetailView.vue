@@ -1,16 +1,23 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVehicleRequestStore } from '@/stores/vehicleRequests'
-import { errorMessage } from '@/lib/api'
-import { formatDate, formatDateTime, formatTime, fullName } from '@/lib/format'
+import api, { errorMessage, unwrap } from '@/lib/api'
+import {
+  formatDate,
+  formatDateTime,
+  formatTime,
+  fullName,
+  requestDisplayStatus,
+} from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import DisapproveRequestModal from '@/components/requests/DisapproveRequestModal.vue'
+import VehicleRequestEditModal from '@/components/requests/VehicleRequestEditModal.vue'
 
 const auth = useAuthStore()
 const store = useVehicleRequestStore()
@@ -22,9 +29,14 @@ const request = ref(null)
 const loading = ref(true)
 const approveOpen = ref(false)
 const disapproveOpen = ref(false)
+const editingRequest = ref(null)
+let statusRefreshTimer
 
 const canEdit = computed(
-  () => auth.isFaculty && ['pending', 'approved'].includes(request.value?.status),
+  () => auth.isFaculty
+    && ['pending', 'approved'].includes(request.value?.status)
+    && (request.value?.status !== 'approved' || request.value?.trip_status === 'scheduled')
+    && !request.value?.modification_pending,
 )
 
 const rows = computed(() => {
@@ -48,7 +60,25 @@ const rows = computed(() => {
   ]
 })
 
-onMounted(load)
+onMounted(() => {
+  load()
+  statusRefreshTimer = window.setInterval(refreshStatus, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (statusRefreshTimer) window.clearInterval(statusRefreshTimer)
+})
+
+async function refreshStatus() {
+  if (document.visibilityState === 'hidden' || loading.value || !request.value?.id) return
+
+  try {
+    const response = await api.get(`/vehicle-requests/${request.value.id}`)
+    if (request.value?.id === Number(route.params.id)) request.value = unwrap(response)
+  } catch (error) {
+    toast.error(errorMessage(error, 'Unable to refresh this request status.'))
+  }
+}
 
 async function load() {
   loading.value = true
@@ -73,6 +103,11 @@ function onDisapproved() {
   disapproveOpen.value = false
   load()
 }
+
+function onRequestUpdated() {
+  editingRequest.value = null
+  load()
+}
 </script>
 
 <template>
@@ -94,7 +129,23 @@ function onDisapproved() {
         <p class="mt-0.5 break-words text-small text-ink-muted">{{ request.destination }}</p>
       </div>
 
-      <StatusBadge :status="request.status" class="shrink-0" />
+      <div class="flex flex-wrap items-center gap-2">
+        <span
+          class="inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-small font-medium ring-1 ring-inset"
+          :class="request.booking_source === 'on_site'
+            ? 'bg-secondary-50 text-secondary-700 ring-secondary-200'
+            : 'bg-neutral-100 text-ink-muted ring-line'"
+        >
+          {{ request.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
+        </span>
+        <StatusBadge :status="requestDisplayStatus(request)" class="shrink-0" />
+        <span
+          v-if="request.modification_pending"
+          class="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-small font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
+        >
+          Date Change Pending
+        </span>
+      </div>
     </div>
 
     <div
@@ -114,6 +165,22 @@ function onDisapproved() {
       <p class="mt-1">Reason: {{ request.edit_reason }}</p>
     </div>
 
+    <!-- The request rides along on another request's shared trip instead of having its own vehicle. -->
+    <div
+      v-if="request.shared_ride"
+      class="rounded-card border-l-4 border-primary bg-primary-50 p-card text-small text-primary-800"
+    >
+      <p class="font-medium">Shared ride (trip #{{ request.shared_ride.trip_id }})</p>
+      <p class="mt-1">
+        Gets off at {{ request.shared_ride.stop ?? '—' }} · {{ request.shared_ride.leg_label }} ·
+        {{ formatDate(request.shared_ride.trip_date) }}, leaves {{ formatTime(request.shared_ride.departure_time) }}
+      </p>
+      <p class="mt-1">
+        {{ request.shared_ride.vehicle ?? '—' }} · Driver: {{ request.shared_ride.driver ?? '—' }}
+        <template v-if="request.shared_ride.driver_contact"> ({{ request.shared_ride.driver_contact }})</template>
+      </p>
+    </div>
+
     <BaseCard title="Request for use of vehicle" :padded="false">
       <dl class="divide-y divide-line">
         <div
@@ -128,7 +195,7 @@ function onDisapproved() {
     </BaseCard>
 
     <div class="page-actions sm:justify-end">
-      <template v-if="auth.isAdministrator && request.status === 'pending'">
+      <template v-if="auth.canApproveRequests && request.status === 'pending'">
         <BaseButton @click="approveOpen = true">Approve</BaseButton>
         <BaseButton variant="outline" @click="disapproveOpen = true">
           Disapprove
@@ -138,9 +205,16 @@ function onDisapproved() {
       <BaseButton
         v-if="canEdit"
         variant="outline"
-        @click="router.push({ name: 'requests.edit', params: { id: request.id } })"
+        @click="editingRequest = request"
       >
-        Edit
+        {{ request.status === 'approved' ? 'Request Date Change' : 'Edit' }}
+      </BaseButton>
+      <BaseButton
+        v-else-if="auth.isFaculty && request.modification_pending"
+        variant="outline"
+        disabled
+      >
+        Date Change Pending
       </BaseButton>
     </div>
 
@@ -154,6 +228,11 @@ function onDisapproved() {
       :request="disapproveOpen ? request : null"
       @close="disapproveOpen = false"
       @done="onDisapproved"
+    />
+    <VehicleRequestEditModal
+      :request="editingRequest"
+      @close="editingRequest = null"
+      @saved="onRequestUpdated"
     />
   </div>
 </template>

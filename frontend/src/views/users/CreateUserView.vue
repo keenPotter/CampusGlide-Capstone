@@ -10,16 +10,16 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 const toast = useToast()
 
 const roleOptions = [
-  { value: 'administrator', label: 'Administrator' },
-  { value: 'faculty', label: 'User' },
   { value: 'staff', label: 'Staff' },
+  { value: 'driver', label: 'Driver' },
+  { value: 'faculty', label: 'Faculty / Requester' },
 ]
 
 function emptyForm() {
   return {
     first_name: '',
     last_name: '',
-    email: '',
+    username: '',
     position: '',
     phone_number: '',
     password: '',
@@ -67,7 +67,7 @@ async function submit() {
     <div>
       <h1 class="text-page-title">Create user</h1>
       <p class="mt-0.5 text-small text-ink-muted">
-        Add an administrator, user, or staff account.
+        Add a new account.
       </p>
     </div>
 
@@ -85,6 +85,9 @@ async function submit() {
           <BaseInput
             v-model="form.first_name"
             label="First name"
+            input-filter="name"
+            pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+            title="Use letters, spaces, apostrophes, periods, or hyphens."
             placeholder="Juan"
             :error="errors.first_name"
             required
@@ -93,6 +96,9 @@ async function submit() {
           <BaseInput
             v-model="form.last_name"
             label="Last name"
+            input-filter="name"
+            pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
+            title="Use letters, spaces, apostrophes, periods, or hyphens."
             placeholder="Dela Cruz"
             :error="errors.last_name"
             required
@@ -100,10 +106,10 @@ async function submit() {
 
           <div class="sm:col-span-2">
             <BaseInput
-              v-model="form.email"
-              label="Email"
-              type="email"
-              :error="errors.email"
+              v-model="form.username"
+              label="Username"
+              placeholder="e.g. tony.basatan"
+              :error="errors.username"
               required
             />
           </div>
@@ -121,7 +127,12 @@ async function submit() {
             v-model="form.phone_number"
             label="Phone number"
             type="tel"
+            input-mode="tel"
+            input-filter="phone"
+            pattern="(?=(?:[^0-9]*[0-9]){7})(?:[0-9]|\+|\(|\)| |-|\.){7,20}"
+            title="Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods."
             placeholder="0917-123-4567"
+            max-length="20"
             :error="errors.phone_number"
           />
 

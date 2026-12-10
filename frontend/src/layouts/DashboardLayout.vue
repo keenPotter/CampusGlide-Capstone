@@ -5,6 +5,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import { fullName, initials, ROLE_LABELS } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
 
 const auth = useAuthStore()
 const notifications = useNotificationStore()
@@ -12,6 +14,8 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const sidebarOpen = ref(false)
+const logoutConfirmationOpen = ref(false)
+const loggingOut = ref(false)
 
 // `also` lists other pages that belong to the same menu item,
 // so the item stays highlighted on them (for example, the request detail page).
@@ -29,43 +33,79 @@ const navigation = computed(() => {
       { name: 'New Request', to: { name: 'requests.create' }, icon: 'plus' },
       {
         name: 'My Trip Schedule',
-        to: { name: 'facultyTripSchedule' },
+        to: { name: 'myTrips' },
+        icon: 'calendar',
+      },
+      {
+        name: 'My Date Change Requests',
+        to: { name: 'tripModificationRequests' },
         icon: 'calendar',
       },
     )
   }
-  if (auth.isStaff) {
+  if (auth.isDriver) {
     items.push(
-      { name: 'Allocations', to: { name: 'allocations' }, icon: 'car' },
-      { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
+      { name: 'My Trips', to: { name: 'myTrips' }, icon: 'calendar' },
+      { name: 'My Trip Calendar', to: { name: 'driverTripCalendar' }, icon: 'calendar' },
     )
   }
-
-  if (auth.isAdministrator) {
-    items.push(
-      {
+  if (auth.isAdministratorOrStaff) {
+    if (auth.canApproveRequests) {
+      items.push({
         name: 'Vehicle Requests',
         to: { name: 'requests.index' },
         icon: 'list',
         also: ['requests.show'],
         badge: notifications.pendingRequests,
-      },
+      })
+    }
+
+    items.push(
       {
         name: 'Allocations',
         to: { name: 'allocations' },
         icon: 'car',
-        badge: notifications.allocationAttention,
+        badge: notifications.needsAllocation,
       },
       { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
-      {
-        name: 'Maintenance',
-        to: { name: 'maintenance' },
-        icon: 'wrench',
-        badge: notifications.openMaintenance,
-      },
-      { name: 'Users', to: { name: 'users.index' }, icon: 'users' },
-      { name: 'Audit Log', to: { name: 'auditLogs' }, icon: 'shield' },
     )
+
+    // Order: Date Change Requests > Maintenance > Shared With Me > Reports.
+    // Staff decide Date Change Requests too.
+    if (auth.canManageTrips) {
+      items.push({
+        name: 'Date Change Requests',
+        to: { name: 'tripModificationRequests' },
+        icon: 'calendar',
+        badge: notifications.pendingDateChanges,
+      })
+    }
+
+    if (auth.canApproveRequests) {
+      items.push(
+        {
+          name: 'Maintenance',
+          to: { name: 'maintenance' },
+          icon: 'wrench',
+          badge: notifications.openMaintenance,
+        },
+        {
+          name: 'Shared With Me',
+          to: { name: 'sharedWithMe' },
+          icon: 'inbox',
+          badge: notifications.unreadShares,
+        },
+        { name: 'Reports', to: { name: 'reports' }, icon: 'chart' },
+      )
+    }
+
+    if (auth.isSuperAdmin) {
+      items.push(
+        { name: 'Users', to: { name: 'users.index' }, icon: 'users' },
+        { name: 'Audit Log', to: { name: 'auditLogs' }, icon: 'shield' },
+        { name: 'Backup & Restore', to: { name: 'systemBackups' }, icon: 'database' },
+      )
+    }
   }
 
   return items
@@ -74,6 +114,8 @@ const navigation = computed(() => {
 const icons = {
   home: 'M3 10.5 12 3l9 7.5M5.5 9v11h13V9M9.5 20v-6h5v6',
   grid: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  chart: 'M3 3v18h18M8 16v-5m5 5V6m5 10V9',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   plus: 'M12 5v14M5 12h14',
   car: 'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6M7 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
@@ -82,6 +124,7 @@ const icons = {
   'user-plus': 'M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M16 11h6',
   users: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   shield: 'M12 3 4 6v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6l-8-3zM9 12l2 2 4-4',
+  database: 'M4 5c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 5v14c0 1.1 3.6 2 8 2s8-.9 8-2V5M4 12c0 1.1 3.6 2 8 2s8-.9 8-2',
 }
 
 function isActive(item) {
@@ -92,9 +135,9 @@ function badgeLabel(count) {
   return count > 99 ? '99+' : String(count)
 }
 
-// Only administrators see the numbers. Refresh when the page loads and on every page change.
+// Motorpool roles see the operational numbers.
 function refreshBadges() {
-  if (auth.isAdministrator) {
+  if (auth.isAdministratorOrStaff) {
     notifications.refresh()
   }
 }
@@ -102,11 +145,27 @@ function refreshBadges() {
 onMounted(refreshBadges)
 watch(() => route.fullPath, refreshBadges)
 
-async function handleLogout() {
-  await auth.logout()
-  notifications.reset()
-  toast.success('Signed out successfully.')
-  router.push({ name: 'login' })
+function handleLogout() {
+  logoutConfirmationOpen.value = true
+}
+
+function closeLogoutConfirmation() {
+  if (!loggingOut.value) logoutConfirmationOpen.value = false
+}
+
+async function confirmLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+
+  try {
+    await auth.logout()
+    notifications.reset()
+    logoutConfirmationOpen.value = false
+    toast.success('Signed out successfully.')
+    await router.push({ name: 'login' })
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 function closeSidebar() {
@@ -248,5 +307,22 @@ function closeSidebar() {
         <slot />
       </main>
     </div>
+
+    <BaseModal
+      :open="logoutConfirmationOpen"
+      title="Sign out?"
+      subtitle="Are you sure you want to sign out?"
+      @close="closeLogoutConfirmation"
+    >
+      <template #footer>
+        <BaseButton variant="outline" :disabled="loggingOut" @click="closeLogoutConfirmation">
+          Cancel
+        </BaseButton>
+        <BaseButton variant="danger" :loading="loggingOut" @click="confirmLogout">
+          Sign out
+        </BaseButton>
+      </template>
+
+    </BaseModal>
   </div>
 </template>
