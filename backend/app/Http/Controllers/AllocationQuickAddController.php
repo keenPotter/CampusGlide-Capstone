@@ -19,116 +19,15 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Add, edit and remove drivers and vehicles from the allocation page.
- * Administrators and staff (route middleware).
+ * Add, edit and remove vehicles from the allocation page (Super Admin only, route middleware).
+ * Driver profiles are managed with their Driver accounts on the Users page.
  *
- * Removing: a driver or vehicle with any history (trips, reports, maintenance)
+ * Removing: a vehicle with any history (trips, reports, maintenance)
  * is archived (is_active = false) so the old records keep it. One without history is deleted.
- * A driver or vehicle on a scheduled or ongoing trip cannot be removed.
+ * A vehicle on a scheduled or ongoing trip cannot be removed.
  */
 class AllocationQuickAddController extends Controller
 {
-    /**
-     * POST /api/allocation-drivers
-     */
-    public function storeDriver(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
-            // Column length is 20 in the drivers table.
-            'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
-            'license_number' => ['required', 'string', 'max:50', 'unique:drivers,license_number'],
-            'license_expiry_date' => ['required', 'date_format:Y-m-d'],
-        ]);
-
-        // The drivers table keeps first and last name in separate columns.
-        // The last word is the last name. A single word is used for both.
-        $parts = preg_split('/\s+/', trim($validated['name']));
-        $lastName = count($parts) > 1 ? array_pop($parts) : $parts[0];
-        $firstName = implode(' ', $parts);
-
-        $driver = Driver::create([
-            'first_name' => $firstName,
-            'last_name' => $lastName,
-            'contact_number' => $validated['contact_number'],
-            'license_number' => $validated['license_number'],
-            'license_expiry_date' => $validated['license_expiry_date'],
-            'is_available' => true,
-            'is_active' => true,
-        ]);
-
-        return response()->json(['data' => AllocationService::driverOption($driver)], 201);
-    }
-
-    /**
-     * PUT /api/allocation-drivers/{driver}
-     */
-    public function updateDriver(Request $request, Driver $driver): JsonResponse
-    {
-        $this->abortIfArchived($driver->is_active === false, 'driver');
-
-        $validated = $request->validate([
-            'first_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
-            'last_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
-            'contact_number' => ['required', 'string', 'regex:/^09\d{9}$/'],
-            'license_number' => [
-                'required', 'string', 'max:50',
-                Rule::unique('drivers', 'license_number')->ignore($driver->id),
-            ],
-            'license_expiry_date' => ['required', 'date_format:Y-m-d'],
-            'address' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        $driver->update($validated);
-
-        return response()->json(['data' => AllocationService::driverOption($driver->fresh())]);
-    }
-
-    /**
-     * POST /api/allocation-drivers/remove   { ids: [1, 2] }
-     */
-    public function destroyDrivers(Request $request): JsonResponse
-    {
-        $ids = $this->validatedIds($request, 'drivers');
-        $drivers = Driver::whereIn('id', $ids)->where('is_active', true)->get();
-
-        $busy = Trip::whereIn('driver_id', $drivers->pluck('id'))
-            ->whereIn('trip_status', AllocationService::ACTIVE)
-            ->pluck('driver_id')
-            ->unique();
-
-        if ($busy->isNotEmpty()) {
-            $names = $drivers->whereIn('id', $busy)->map(fn (Driver $d) => $d->full_name)->join(', ');
-            throw ValidationException::withMessages([
-                'ids' => "Cannot remove {$names}: assigned to a scheduled or ongoing trip. Reassign the trip first.",
-            ]);
-        }
-
-        $result = DB::transaction(function () use ($drivers) {
-            $deleted = 0;
-            $archived = 0;
-
-            foreach ($drivers as $driver) {
-                $hasHistory = Trip::where('driver_id', $driver->id)->exists()
-                    || User::where('driver_id', $driver->id)->exists();
-
-                if ($hasHistory) {
-                    $driver->update(['is_active' => false, 'is_available' => false, 'assigned_vehicle_id' => null]);
-                    $archived++;
-                } else {
-                    $driver->delete();
-                    $deleted++;
-                }
-            }
-
-            return compact('deleted', 'archived');
-        });
-
-        return response()->json([
-            'data' => ['ids' => $drivers->pluck('id')->values(), ...$result],
-        ]);
-    }
-
     /**
      * POST /api/allocation-vehicles
      */

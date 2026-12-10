@@ -79,7 +79,7 @@ class DriverAccountAllocationTest extends TestCase
     {
         $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $driver = $this->createDriver('Scheduled', 'Driver', 'ACCOUNT-ALLOC-004', [
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $driverAccount = User::factory()->create([
             'role' => User::ROLE_DRIVER,
@@ -95,7 +95,7 @@ class DriverAccountAllocationTest extends TestCase
             'plate_number' => 'ACCOUNT-ALLOC-002',
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
-            'status' => 'in_use',
+            'status' => 'available',
             'is_active' => true,
         ]);
         $tripDate = now()->addDays(5)->toDateString();
@@ -135,7 +135,7 @@ class DriverAccountAllocationTest extends TestCase
             ->putJson("/api/users/{$driverAccount->id}", [
                 'first_name' => $driverAccount->first_name,
                 'last_name' => $driverAccount->last_name,
-                'email' => $driverAccount->email,
+                'username' => $driverAccount->username,
                 'role' => User::ROLE_STAFF,
             ])
             ->assertUnprocessable()
@@ -160,13 +160,13 @@ class DriverAccountAllocationTest extends TestCase
 
     private function createDriver(string $firstName, string $lastName, string $license, array $attributes = []): Driver
     {
-        return Driver::create(array_merge([
+        return $this->makeDriver(array_merge([
             'first_name' => $firstName,
             'last_name' => $lastName,
             'license_number' => $license,
             'license_expiry_date' => now()->addYears(2)->toDateString(),
             'is_active' => true,
             'is_available' => true,
-        ], $attributes));
+        ], $attributes), account: false);
     }
 }

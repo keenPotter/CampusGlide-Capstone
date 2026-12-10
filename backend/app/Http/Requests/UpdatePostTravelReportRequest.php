@@ -33,7 +33,7 @@ class UpdatePostTravelReportRequest extends FormRequest
             'defects_observed' => ['nullable', 'string'],
             'defects_incurred' => ['nullable', 'string'],
             'remarks' => ['nullable', 'string'],
-            'drivers' => ['nullable', 'string', 'max:500'],
+            'driver_id' => ['nullable', 'integer', 'exists:drivers,id'],
             'arrival_at' => ['nullable', 'date'],
         ];
     }

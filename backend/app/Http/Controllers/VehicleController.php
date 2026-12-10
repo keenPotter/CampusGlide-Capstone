@@ -13,7 +13,7 @@ class VehicleController extends Controller
      */
     public function index()
     {
-        return VehicleResource::collection(Vehicle::orderBy('plate_number')->get());
+        return VehicleResource::collection(Vehicle::with('latestMaintenanceLog')->orderBy('plate_number')->get());
     }
 
     /**

@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
  */
 class TripController extends Controller
 {
-    private const WITH = ['allocation', 'driver', 'vehicle', 'vehicleRequest.requester', 'cancelledBy'];
+    private const WITH = TripResource::WITH_STATUS;
 
     public function __construct(protected AllocationService $allocations)
     {
@@ -79,16 +79,12 @@ class TripController extends Controller
             $pattern = '%' . trim($request->query('search')) . '%';
             $query->where(function ($searchQuery) use ($pattern) {
                 $searchQuery
-                    ->where('destination', 'like', $pattern)
-                    ->orWhere('purpose', 'like', $pattern)
+                    ->matchingDestinationOrPurpose($pattern)
                     ->orWhereHas('vehicle', fn ($vehicleQuery) =>
                         $vehicleQuery->where('vehicle_model', 'like', $pattern)
                             ->orWhere('plate_number', 'like', $pattern)
                     )
-                    ->orWhereHas('driver', fn ($driverQuery) =>
-                        $driverQuery->where('first_name', 'like', $pattern)
-                            ->orWhere('last_name', 'like', $pattern)
-                    )
+                    ->orWhereHas('driver', fn ($driverQuery) => $driverQuery->matching($pattern))
                     ->orWhereHas('vehicleRequest.requester', fn ($requesterQuery) =>
                         $requesterQuery->where('first_name', 'like', $pattern)
                             ->orWhere('last_name', 'like', $pattern)
@@ -147,7 +143,10 @@ class TripController extends Controller
             abort_unless($user->driver?->is_active, 403, 'The linked driver profile is inactive or unavailable.');
             $query->where('driver_id', $user->driver_id ?? 0);
         } else {
-            $query->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $user->id));
+            // Their own trips, and shared trips their requests ride along on.
+            $query->where(fn ($own) => $own
+                ->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $user->id))
+                ->orWhereHas('riders.vehicleRequest', fn ($query) => $query->where('requester_id', $user->id)));
         }
 
         if ($request->filled('status')) {
@@ -182,16 +181,12 @@ class TripController extends Controller
             $pattern = '%' . trim($request->query('search')) . '%';
             $query->where(function ($searchQuery) use ($pattern) {
                 $searchQuery
-                    ->where('destination', 'like', $pattern)
-                    ->orWhere('purpose', 'like', $pattern)
+                    ->matchingDestinationOrPurpose($pattern)
                     ->orWhereHas('vehicle', fn ($vehicleQuery) =>
                         $vehicleQuery->where('vehicle_model', 'like', $pattern)
                             ->orWhere('plate_number', 'like', $pattern)
                     )
-                    ->orWhereHas('driver', fn ($driverQuery) =>
-                        $driverQuery->where('first_name', 'like', $pattern)
-                            ->orWhere('last_name', 'like', $pattern)
-                    );
+                    ->orWhereHas('driver', fn ($driverQuery) => $driverQuery->matching($pattern));
             });
         }
 
@@ -246,7 +241,8 @@ class TripController extends Controller
             ], fn ($value) => $value !== null);
 
             if ($tripUpdates) {
-                $trip->update($tripUpdates);
+                // The destination and purpose are stored only on the request.
+                $trip->update(array_diff_key($tripUpdates, array_flip(['destination', 'purpose'])));
                 $vehicleRequestUpdates = [];
                 if (isset($tripUpdates['trip_date'])) {
                     $vehicleRequestUpdates['trip_date'] = $tripUpdates['trip_date'];

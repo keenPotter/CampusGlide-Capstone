@@ -122,7 +122,8 @@ class UatTesterSeeder extends Seeder
     }
 
     /**
-     * Scheduled trips that already have a pending date change request (new date = next day).
+     * Trips that already have a pending date change request (new date = next day).
+     * Like a real date change, the trip is released and its request is pending again on the new date.
      */
     private function reschedulePool(): void
     {
@@ -148,6 +149,20 @@ class UatTesterSeeder extends Seeder
                 'handled_at' => null,
                 'created_at' => $sent,
                 'updated_at' => $sent,
+            ]);
+
+            DB::table('trips')->where('id', $id)->update([
+                'trip_status' => 'cancelled',
+                'cancellation_reason' => 'Date change requested',
+                'cancelled_by' => $by,
+                'cancelled_at' => $sent,
+            ]);
+            DB::table('vehicle_requests')->where('id', $id)->update([
+                'status' => 'pending',
+                'trip_date' => SeedDates::date($old + 1),
+                'trip_end_date' => SeedDates::date($old + 1),
+                'approved_by' => null,
+                'approved_date' => null,
             ]);
         }
     }
@@ -195,8 +210,6 @@ class UatTesterSeeder extends Seeder
             'trip_date' => SeedDates::date($day),
             'departure_time' => '08:00:00',
             'estimated_return_time' => '16:00:00',
-            'destination' => $destination,
-            'purpose' => $purpose,
             'trip_status' => $status,
             'actual_departure_time' => $completed ? '08:05:00' : null,
             'actual_return_time' => $completed ? $actualReturn : null,
@@ -275,7 +288,6 @@ class UatTesterSeeder extends Seeder
             'number_of_passengers' => $count,
             'status' => $status,
             'disapproval_reason' => $reason,
-            'edit_reason' => null,
             'approved_by' => $approver,
             'approved_date' => $approvedDate,
             'created_at' => $sent,

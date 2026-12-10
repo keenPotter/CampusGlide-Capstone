@@ -3,8 +3,12 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
+import DriverStatusPanel from '@/components/trip-schedule/DriverStatusPanel.vue'
 import { formatTime } from '@/lib/format'
 import { driverName, tripType, vehicleName } from '@/lib/trips'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 defineProps({
   trip: { type: Object, default: null },
@@ -12,9 +16,11 @@ defineProps({
   dateLabel: { type: String, default: '' },
   rows: { type: Array, default: () => [] },
   isNewTrip: { type: Function, required: true },
+  // Admins and staff (and the assigned driver) can send driver status updates from here.
+  canUpdateStatus: { type: Boolean, default: false },
 })
 
-defineEmits(['close', 'select-trip'])
+defineEmits(['close', 'select-trip', 'status-updated'])
 </script>
 
 <template>
@@ -71,6 +77,34 @@ defineEmits(['close', 'select-trip'])
           <dd class="max-w-[62%] break-words text-right text-small font-medium">{{ row.value }}</dd>
         </div>
       </dl>
+
+      <!-- Shared ride: the stops the driver makes and who rides along. -->
+      <div v-if="trip.sharing?.is_shareable" class="mt-4 rounded-card border border-line p-3 text-small">
+        <p class="font-semibold text-ink">Shared ride · {{ trip.sharing.route }} → {{ trip.sharing.farthest_stop }}</p>
+        <p class="mt-1 text-ink-muted">
+          Seats left: {{ trip.sharing.seats_left?.going ?? '—' }} going, {{ trip.sharing.seats_left?.return ?? '—' }} on the return
+        </p>
+        <ul v-if="trip.sharing.riders?.length" class="mt-2 flex flex-col gap-1">
+          <li
+            v-for="rider in trip.sharing.riders"
+            :key="rider.id"
+            class="rounded-card px-2 py-1"
+            :class="rider.requester_id === auth.user?.id ? 'bg-primary-50 text-primary-800' : 'bg-surface text-ink'"
+          >
+            <strong>{{ rider.stop }}</strong> · {{ rider.requester }}
+            <template v-if="rider.requester_id === auth.user?.id"> (your request)</template>
+            · {{ rider.number_of_passengers }} pax · {{ rider.leg_label }}
+          </li>
+        </ul>
+      </div>
+
+      <DriverStatusPanel
+        v-if="['scheduled', 'in_progress', 'completed'].includes(trip.trip_status)"
+        class="mt-4"
+        :trip="trip"
+        :can-update="canUpdateStatus"
+        @updated="$emit('status-updated', $event)"
+      />
     </template>
 
     <template #footer>

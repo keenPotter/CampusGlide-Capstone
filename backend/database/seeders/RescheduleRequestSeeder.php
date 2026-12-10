@@ -27,7 +27,7 @@ class RescheduleRequestSeeder extends Seeder
             [4, 30, 7, 17, 22, 'The hospital administration moved the coordination meeting.',       'pending',     null, null, -1, null],
             // The trip of request 9 already moved to its new date (12).
             [5, 9,  7, 11, 12, 'The provincial board moved the presentation to the next day.',      'approved',    1,    'Approved. The vehicle and driver are free on the new date.',                  -4, -3],
-            [6, 13, 5, 14, 15, 'The department heads asked to move the meeting by one day.',        'disapproved', 2,    'The motorpool cannot move this trip. Please keep the original date.',          -3, -2],
+            [6, 13, 5, 14, 15, 'The department heads asked to move the meeting by one day.',        'disapproved', 2,    'No vehicle is free on the new date. Please submit a new request for another date.', -3, -2],
         ];
 
         $rows = array_map(function (array $r) use ($columns) {
@@ -42,5 +42,38 @@ class RescheduleRequestSeeder extends Seeder
         }, $requests);
 
         DB::table('reschedule_requests')->insert($rows);
+
+        // Asking for a date change releases the trip and makes the request pending again with the
+        // new dates (see AllocationService::submitDateChange). A disapproved change leaves the
+        // trip cancelled and the request disapproved.
+        foreach ($requests as $r) {
+            if (! in_array($r[6], ['pending', 'disapproved'], true)) {
+                continue;
+            }
+
+            $request = DB::table('vehicle_requests')->where('id', $r[1])->first();
+            $shift = $r[4] - $r[3];
+            $sent = SeedDates::at($r[9], '09:00:00');
+
+            DB::table('trips')->where('vehicle_request_id', $r[1])->update([
+                'trip_status' => 'cancelled',
+                'cancellation_reason' => 'Date change requested',
+                'cancelled_by' => $r[2],
+                'cancelled_at' => $sent,
+            ]);
+
+            DB::table('vehicle_requests')->where('id', $r[1])->update($r[6] === 'pending'
+                ? [
+                    'status' => 'pending',
+                    'trip_date' => SeedDates::date($r[4]),
+                    'trip_end_date' => date('Y-m-d', strtotime($request->trip_end_date . " {$shift} days")),
+                    'approved_by' => null,
+                    'approved_date' => null,
+                ]
+                : [
+                    'status' => 'disapproved',
+                    'disapproval_reason' => $r[8],
+                ]);
+        }
     }
 }

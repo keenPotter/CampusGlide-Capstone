@@ -139,16 +139,16 @@ class DefaultListSortingTest extends TestCase
             'plate_number' => "SORT-{$suffix}",
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'Van',
-            'status' => 'in_use',
+            'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => "Driver {$suffix}",
             'license_number' => "SORT-LICENSE-{$suffix}",
             'license_expiry_date' => now()->addYear()->toDateString(),
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $request = VehicleRequest::factory()->create([
             'status' => 'approved',

@@ -139,7 +139,6 @@ class MaintenanceLogController extends Controller
             $log = VehicleMaintenance::create($columns);
             $log->load(self::VEHICLE_COLUMNS);
 
-            $this->syncVehicleDates($log);
 
             if ($isCompleted) {
                 $this->restoreVehicleAvailability($log);
@@ -179,7 +178,6 @@ class MaintenanceLogController extends Controller
             $maintenanceLog->update($columns);
             $maintenanceLog->load(self::VEHICLE_COLUMNS);
 
-            $this->syncVehicleDates($maintenanceLog);
 
             if ($isCompleting) {
                 $this->restoreVehicleAvailability($maintenanceLog);
@@ -201,22 +199,6 @@ class MaintenanceLogController extends Controller
         }
 
         return $columns;
-    }
-
-    /**
-     * Keep the vehicle's own maintenance dates in sync,
-     * but only when this log is the vehicle's latest one.
-     */
-    private function syncVehicleDates(VehicleMaintenance $log): void
-    {
-        $vehicle = $log->vehicle;
-
-        if ($vehicle->latestMaintenanceLog?->is($log)) {
-            $vehicle->update([
-                'last_maintenance_date' => ($log->completion_date ?? $log->maintenance_date)->toDateString(),
-                'next_maintenance_date' => $log->next_due_date?->toDateString(),
-            ]);
-        }
     }
 
     private function restoreVehicleAvailability(VehicleMaintenance $log): void

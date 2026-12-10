@@ -30,7 +30,7 @@ const frame = ref(null)
 const recipientOptions = computed(() =>
   recipients.value.map((recipient) => ({
     value: String(recipient.id),
-    label: `${recipient.name} · ${recipient.email}`,
+    label: `${recipient.name} · ${recipient.username}`,
   })),
 )
 

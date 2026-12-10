@@ -19,7 +19,7 @@ class FuelUsageRecordSeeder extends Seeder
             'id', 'vehicle_id', 'trip_id', 'record_date', 'balance_in_tank', 'issuance_from_stock',
             'fuel_purchased', 'fuel_used', 'end_trip_balance', 'riv_no', 'riv_date', 'or_no', 'or_date',
             'lubricating_oil', 'diesel_water', 'gear_oil', 'brake_fluid', 'flushing_oil', 'grease',
-            'drivers', 'created_at', 'updated_at',
+            'driver_id', 'created_at', 'updated_at',
         ];
 
         $year = Carbon::today()->year;
@@ -46,7 +46,7 @@ class FuelUsageRecordSeeder extends Seeder
                 round($r[4] + $r[5] + $r[6] - $r[7], 2),
                 $r[8], $d($r[9]), $r[10], $d($r[11]),
                 $r[12], null, null, null, null, null,
-                $r[13], $filed, $filed,
+                SeedDates::driverId($r[13]), $filed, $filed,
             ]);
         }, $records);
 

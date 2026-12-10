@@ -13,25 +13,25 @@ class LoginCredentialsTest extends TestCase
     public function test_unknown_email_error_is_attached_only_to_the_email_field(): void
     {
         $this->postJson('/api/login', [
-            'email' => 'unknown@nvsu.edu.ph',
+            'username' => 'unknown',
             'password' => 'some-password',
         ])
             ->assertUnprocessable()
             ->assertJsonPath('errors', [
-                'email' => ['The provided email address is incorrect.'],
+                'username' => ['The provided username is incorrect.'],
             ]);
     }
 
     public function test_wrong_password_error_is_attached_only_to_the_password_field(): void
     {
         User::factory()->create([
-            'email' => 'user@nvsu.edu.ph',
+            'username' => 'user',
             'password' => 'correct-password',
             'role' => 'faculty',
         ]);
 
         $this->postJson('/api/login', [
-            'email' => 'user@nvsu.edu.ph',
+            'username' => 'user',
             'password' => 'wrong-password',
         ])
             ->assertUnprocessable()

@@ -25,15 +25,15 @@ class TripCompletionTest extends TestCase
             'plate_number' => 'TEST-001',
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
-            'status' => 'in_use',
+            'status' => 'available',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'TEST-LICENSE-001',
             'license_expiry_date' => '2030-12-31',
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $request = VehicleRequest::factory()->create([
             'requester_id' => $requester->id,
@@ -77,15 +77,15 @@ class TripCompletionTest extends TestCase
             'plate_number' => 'TEST-002',
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
-            'status' => 'in_use',
+            'status' => 'available',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Past',
             'last_name' => 'Trip Driver',
             'license_number' => 'TEST-LICENSE-002',
             'license_expiry_date' => '2030-12-31',
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $request = VehicleRequest::factory()->create([
             'requester_id' => $requester->id,
@@ -126,7 +126,7 @@ class TripCompletionTest extends TestCase
             ->assertJsonPath('data.0.trip_status', 'completed');
     }
 
-    public function test_pending_date_change_freezes_completion_until_disapproval(): void
+    public function test_trip_released_by_a_date_change_is_never_auto_completed_and_disapproval_closes_it(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);
         $faculty = User::factory()->create(['role' => 'faculty']);
@@ -134,15 +134,15 @@ class TripCompletionTest extends TestCase
             'plate_number' => 'TEST-003',
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
-            'status' => 'in_use',
+            'status' => 'available',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Pending',
             'last_name' => 'Trip Driver',
             'license_number' => 'TEST-LICENSE-003',
             'license_expiry_date' => '2030-12-31',
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $request = VehicleRequest::factory()->create([
             'requester_id' => $faculty->id,
@@ -162,22 +162,23 @@ class TripCompletionTest extends TestCase
             'purpose' => 'Pending trip purpose',
             'trip_status' => 'scheduled',
         ]);
-        $dateChange = RescheduleRequest::create([
-            'trip_id' => $trip->id,
-            'requested_by' => $faculty->id,
-            'old_date' => '2026-11-20',
-            'new_date' => '2026-12-01',
-            'old_trip_end_date' => '2026-11-20',
-            'new_trip_end_date' => '2026-12-01',
-            'reason' => 'Requesting a later travel date',
-            'status' => 'pending',
-        ]);
 
+        // The requester asks for a later date: the trip is released and the request is pending again.
+        $this->travelTo(Carbon::parse('2026-11-10 10:00:00', 'Asia/Manila'));
+        $dateChange = app(AllocationService::class)->submitDateChange(
+            $request,
+            $trip,
+            $faculty,
+            ['trip_date' => '2026-12-01'],
+            'Requesting a later travel date'
+        );
+        $this->assertSame('cancelled', $trip->fresh()->trip_status);
+        $this->assertSame('pending', $request->fresh()->status);
+
+        // After the original date, a released trip is not completed.
         $this->travelTo(Carbon::parse('2026-11-21 10:00:00', 'Asia/Manila'));
         $this->assertSame(0, app(AllocationService::class)->completeFinishedTrips());
-        $this->assertSame('scheduled', $trip->fresh()->trip_status);
-        $this->assertSame('in_use', $vehicle->fresh()->status);
-        $this->assertFalse($driver->fresh()->is_available);
+        $this->assertSame('cancelled', $trip->fresh()->trip_status);
 
         $this->actingAs($administrator, 'sanctum')
             ->postJson("/api/reschedule-requests/{$dateChange->id}/disapprove", [
@@ -186,8 +187,7 @@ class TripCompletionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'disapproved');
 
-        $this->assertSame('completed', $trip->fresh()->trip_status);
-        $this->assertSame('available', $vehicle->fresh()->status);
-        $this->assertTrue($driver->fresh()->is_available);
+        $this->assertSame('cancelled', $trip->fresh()->trip_status);
+        $this->assertSame('disapproved', $request->fresh()->status);
     }
 }

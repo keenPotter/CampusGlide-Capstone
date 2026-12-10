@@ -29,7 +29,7 @@ const sending = ref(false)
 const sendError = ref('')
 
 const adminOptions = computed(() =>
-  props.admins.map((admin) => ({ value: admin.id, label: `${admin.name} · ${admin.email}` })),
+  props.admins.map((admin) => ({ value: admin.id, label: `${admin.name} · ${admin.username}` })),
 )
 
 // The form comes back as HTML text, so an error comes back as text too. Read the message from it.

@@ -32,6 +32,13 @@ const actionOptions = [
   'UPDATE_VEHICLE_REQUEST_STATUS',
   'APPROVE_AND_ALLOCATE_REQUEST',
   'UPDATE_ALLOCATION',
+  'UPDATE_TRIP_STATUS',
+  'UPDATE_TRIP_SHARING',
+  'ADD_TRIP_RIDER',
+  'REMOVE_TRIP_RIDER',
+  'CREATE_ROUTE',
+  'UPDATE_ROUTE',
+  'DELETE_ROUTE',
   'RESCHEDULE_ALLOCATION',
   'CREATE_RESCHEDULE_REQUEST',
   'APPROVE_RESCHEDULE_REQUEST',
@@ -69,7 +76,7 @@ async function loadLogs() {
         page: page.value,
         per_page: 20,
         action: actionFilter.value || undefined,
-        user_email: userEmail.value || undefined,
+        username: userEmail.value || undefined,
       },
     })
     logs.value = response.data?.data ?? []
@@ -141,9 +148,9 @@ onMounted(loadLogs)
         />
         <BaseInput
           v-model="userEmail"
-          label="User email"
+          label="Username"
           type="search"
-          placeholder="Search by email..."
+          placeholder="Search by username..."
         />
       </div>
 
@@ -168,7 +175,7 @@ onMounted(loadLogs)
               <td class="whitespace-nowrap px-3 py-3">{{ formatDateTime(log.created_at) }}</td>
               <td class="px-3 py-3">
                 <p class="font-medium">{{ log.user?.name || (log.user_id === null ? 'System' : 'Unavailable account') }}</p>
-                <p class="mt-0.5 break-all text-xs text-ink-muted">{{ log.user?.email || 'No associated email' }}</p>
+                <p class="mt-0.5 break-all text-xs text-ink-muted">{{ log.user?.username || 'No associated account' }}</p>
               </td>
               <td class="px-3 py-3">
                 <span class="inline-flex rounded-full bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-700">

@@ -28,41 +28,54 @@ class AllocationQuickAddValidationTest extends TestCase
             ->assertJsonPath('data.capacity', 15);
     }
 
-    public function test_driver_quick_add_requires_an_eleven_digit_philippine_mobile_number(): void
+    public function test_driver_account_creates_its_driver_profile_and_requires_a_mobile_number(): void
     {
         $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $payload = [
-            'name' => 'Jordan Lee',
-            'contact_number' => '0912345678',
+            'first_name' => 'Jordan',
+            'last_name' => 'Lee',
+            'username' => 'jordan.lee',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => User::ROLE_DRIVER,
+            'phone_number' => '0912345678',
             'license_number' => 'LICENSE-CAP-001',
             'license_expiry_date' => now()->addYear()->toDateString(),
         ];
 
         $this->actingAs($superAdmin, 'sanctum')
-            ->postJson('/api/allocation-drivers', $payload)
+            ->postJson('/api/register', $payload)
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('contact_number');
+            ->assertJsonValidationErrors('phone_number');
 
-        $this->postJson('/api/allocation-drivers', [
-            ...$payload,
-            'contact_number' => '09123456789',
-        ])
-            ->assertCreated()
-            ->assertJsonPath('data.contact_number', '09123456789');
+        $this->postJson('/api/register', [...$payload, 'phone_number' => '09123456789'])
+            ->assertCreated();
+
+        $account = User::where('username', 'jordan.lee')->firstOrFail();
+        // The profile holds the license; the name and number are stored once, on the account.
+        $this->assertDatabaseHas('drivers', [
+            'id' => $account->driver_id,
+            'license_number' => 'LICENSE-CAP-001',
+        ]);
+        $this->assertSame('Jordan Lee', $account->driver->full_name);
+        $this->assertSame('09123456789', $account->driver->contact_number);
     }
 
-    public function test_driver_quick_add_rejects_digits_in_the_driver_name(): void
+    public function test_driver_account_rejects_digits_in_the_name_and_requires_license_details(): void
     {
         $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
 
         $this->actingAs($superAdmin, 'sanctum')
-            ->postJson('/api/allocation-drivers', [
-                'name' => 'Jordan2 Lee',
-                'contact_number' => '09123456789',
-                'license_number' => 'LICENSE-NAME-001',
-                'license_expiry_date' => now()->addYear()->toDateString(),
+            ->postJson('/api/register', [
+                'first_name' => 'Jordan2',
+                'last_name' => 'Lee',
+                'username' => 'jordan.lee',
+                'password' => 'password123',
+                'password_confirmation' => 'password123',
+                'role' => User::ROLE_DRIVER,
+                'phone_number' => '09123456789',
             ])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('name');
+            ->assertJsonValidationErrors(['first_name', 'license_number', 'license_expiry_date']);
     }
 }

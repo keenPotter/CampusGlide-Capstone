@@ -16,14 +16,14 @@ class TripViewedStateTest extends TestCase
 
     public function test_driver_can_view_only_trips_assigned_to_them(): void
     {
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Assigned',
             'last_name' => 'Driver',
             'license_number' => 'VIEW-DRIVER-001',
             'license_expiry_date' => '2030-12-31',
             'is_active' => true,
-        ]);
-        $otherDriver = Driver::create([
+        ], account: false);
+        $otherDriver = $this->makeDriver([
             'first_name' => 'Other',
             'last_name' => 'Driver',
             'license_number' => 'VIEW-DRIVER-002',
@@ -40,7 +40,7 @@ class TripViewedStateTest extends TestCase
             'vehicle_type' => 'van',
         ]);
         $makeTrip = function (Driver $assignedDriver, string $destination) use ($vehicle): Trip {
-            $request = VehicleRequest::factory()->create(['status' => 'approved']);
+            $request = VehicleRequest::factory()->create(['status' => 'approved', 'destination' => $destination]);
 
             return Trip::create([
                 'vehicle_request_id' => $request->id,
@@ -88,7 +88,7 @@ class TripViewedStateTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'VIEW-LICENSE-001',

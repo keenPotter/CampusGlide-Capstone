@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { formatDate } from '@/lib/format'
 import { tripModificationChanges } from '@/lib/tripModifications'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
@@ -43,6 +44,9 @@ function openCard() {
       <StatusBadge :status="item.status" />
     </div>
 
+    <p v-if="item.status === 'pending' && item.decision_deadline" class="mt-2 text-small font-medium text-secondary-700">
+      Decide by {{ formatDate(item.decision_deadline) }}, or the request expires.
+    </p>
     <p class="mt-2 text-small text-ink-muted">Reason: {{ item.reason }}</p>
     <p v-if="item.admin_reason" class="mt-1 text-small text-ink-muted">
       Decision note: {{ item.admin_reason }}

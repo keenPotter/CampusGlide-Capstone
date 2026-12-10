@@ -28,16 +28,16 @@ class TripModificationReviewTest extends TestCase
             'vehicle_model' => 'Date change vehicle',
             'vehicle_type' => 'Van',
             'capacity' => 12,
-            'status' => 'in_use',
+            'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Date',
             'last_name' => 'Change',
             'license_number' => 'DATE-LICENSE',
             'license_expiry_date' => now()->addYear()->toDateString(),
             'assigned_vehicle_id' => $vehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
         $vehicleRequest = VehicleRequest::factory()->create([
             'requester_id' => $faculty->id,
@@ -95,7 +95,7 @@ class TripModificationReviewTest extends TestCase
             'vehicle_model' => 'Old vehicle',
             'vehicle_type' => 'Van',
             'capacity' => 12,
-            'status' => 'in_use',
+            'status' => 'available',
             'is_active' => true,
         ]);
         $newVehicle = Vehicle::create([
@@ -106,15 +106,15 @@ class TripModificationReviewTest extends TestCase
             'status' => 'available',
             'is_active' => true,
         ]);
-        $oldDriver = Driver::create([
+        $oldDriver = $this->makeDriver([
             'first_name' => 'Old',
             'last_name' => 'Driver',
             'license_number' => 'OLD-LICENSE',
             'license_expiry_date' => now()->addYear()->toDateString(),
             'assigned_vehicle_id' => $oldVehicle->id,
-            'is_available' => false,
+            'is_available' => true,
         ]);
-        $newDriver = Driver::create([
+        $newDriver = $this->makeDriver([
             'first_name' => 'New',
             'last_name' => 'Driver',
             'license_number' => 'NEW-LICENSE',
@@ -215,10 +215,9 @@ class TripModificationReviewTest extends TestCase
         $this->assertSame('Marife Aliaga and 4 faculty members', $vehicleRequest->passengers);
         $this->assertSame($newVehicle->id, $trip->fresh()->vehicle_id);
         $this->assertSame($newDriver->id, $trip->fresh()->driver_id);
-        $this->assertSame('available', $oldVehicle->status);
-        $this->assertSame('in_use', $newVehicle->status);
-        $this->assertTrue($oldDriver->is_available);
-        $this->assertFalse($newDriver->is_available);
-        $this->assertSame($newVehicle->id, $newDriver->assigned_vehicle_id);
+        // The same trip row is scheduled again and the request is approved again.
+        $this->assertSame('scheduled', $trip->trip_status);
+        $this->assertSame('approved', $vehicleRequest->status);
+        $this->assertSame(1, Trip::count());
     }
 }

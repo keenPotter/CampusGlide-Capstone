@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\UserResource;
+use App\Models\Driver;
 use App\Models\Trip;
 use App\Models\User;
 use App\Services\AllocationService;
@@ -41,7 +42,7 @@ class UserController extends Controller
                         $termQuery
                             ->where('first_name', 'like', $pattern)
                             ->orWhere('last_name', 'like', $pattern)
-                            ->orWhere('email', 'like', $pattern)
+                            ->orWhere('username', 'like', $pattern)
                             ->orWhere('role', 'like', "%{$roleTerm}%")
                             ->orWhere('position', 'like', $pattern)
                             ->orWhere('phone_number', 'like', $pattern);
@@ -69,28 +70,56 @@ class UserController extends Controller
             $editableRoles = [User::ROLE_ADMINISTRATOR];
         }
 
+        if (is_string($request->input('username'))) {
+            $request->merge(['username' => strtolower(trim($request->input('username')))]);
+        }
+
+        $isDriver = $request->input('role') === User::ROLE_DRIVER;
+        // The driver profile being edited: the one picked, or the one already linked.
+        $profileId = $isDriver ? ($request->input('driver_id') ?: $user->driver_id) : null;
+        $needsNewProfile = $isDriver && ! $profileId;
+
         $data = $request->validate([
             'first_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
             'last_name' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{M}]+(?:[ .’\'-][\p{L}\p{M}]+)*$/u'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'username' => ['required', 'string', 'min:3', 'max:50', 'regex:' . User::USERNAME_PATTERN, Rule::unique('users', 'username')->ignore($user->id)],
             'position' => ['nullable', 'string', 'max:255'],
-            'phone_number' => ['nullable', 'string', 'max:20', 'regex:/^(?=(?:[^0-9]*[0-9]){7})[0-9+(). -]{7,20}$/'],
+            'phone_number' => $isDriver
+                ? ['required', 'string', 'regex:/^09\d{9}$/']
+                : ['nullable', 'string', 'max:20', 'regex:/^(?=(?:[^0-9]*[0-9]){7})[0-9+(). -]{7,20}$/'],
             'role' => ['required', Rule::in($editableRoles)],
             'driver_id' => [
-                Rule::requiredIf(fn () => $request->input('role') === User::ROLE_DRIVER),
                 'nullable',
                 'integer',
-                Rule::exists('drivers', 'id')->where('is_active', true),
+                Rule::exists('drivers', 'id'),
                 Rule::unique('users', 'driver_id')->ignore($user->id),
             ],
+            // Driver profile details, edited together with the Driver account.
+            'license_number' => [
+                Rule::requiredIf($needsNewProfile),
+                'nullable', 'string', 'max:50',
+                Rule::unique('drivers', 'license_number')->ignore($profileId),
+            ],
+            'license_expiry_date' => [Rule::requiredIf($needsNewProfile), 'nullable', 'date_format:Y-m-d'],
+            'address' => ['nullable', 'string', 'max:255'],
             'password' => ['nullable', 'string', 'min:8'],
+        ], [
+            'phone_number.regex' => $isDriver
+                ? 'Enter an 11-digit mobile number starting with 09.'
+                : 'Use 7 to 20 digits, spaces, parentheses, plus signs, hyphens, or periods.',
         ]);
 
-        $data['driver_id'] = $data['role'] === User::ROLE_DRIVER ? $data['driver_id'] : null;
+        $profile = array_filter([
+            'license_number' => $data['license_number'] ?? null,
+            'license_expiry_date' => $data['license_expiry_date'] ?? null,
+        ]) + (array_key_exists('address', $data) ? ['address' => $data['address']] : []);
+        unset($data['license_number'], $data['license_expiry_date'], $data['address']);
+
+        $data['driver_id'] = $isDriver ? $profileId : null;
         if (array_key_exists('password', $data) && blank($data['password'])) unset($data['password']);
         if (!empty($data['password'])) $data['password'] = Hash::make($data['password']);
 
-        $user = DB::transaction(function () use ($user, $data) {
+        $user = DB::transaction(function () use ($user, $data, $profile) {
             $user = User::query()->lockForUpdate()->findOrFail($user->id);
             $driverLinkChanging = $user->role === User::ROLE_DRIVER
                 && $user->driver_id
@@ -98,6 +127,18 @@ class UserController extends Controller
                     $data['role'] !== User::ROLE_DRIVER
                     || (int) $data['driver_id'] !== (int) $user->driver_id
                 );
+
+            // The driver profile holds only the license details; the name and contact number
+            // are the account's own fields.
+            if ($data['role'] === User::ROLE_DRIVER) {
+                if ($data['driver_id']) {
+                    if ($profile) {
+                        Driver::whereKey($data['driver_id'])->update($profile);
+                    }
+                } else {
+                    $data['driver_id'] = Driver::create([...$profile, 'is_available' => true])->id;
+                }
+            }
 
             if (
                 $driverLinkChanging

@@ -141,6 +141,8 @@ export const STATUS_LABELS = {
   overdue: 'Overdue',
   completed: 'Completed',
   cancelled: 'Cancelled',
+  // Date change requests not decided by the day before the trip
+  expired: 'Expired',
 }
 
 export const MAINTENANCE_TYPES = [

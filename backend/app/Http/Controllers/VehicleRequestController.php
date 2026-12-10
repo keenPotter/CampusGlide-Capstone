@@ -50,7 +50,7 @@ class VehicleRequestController extends Controller
 
         $query = VehicleRequest::query()
             ->select('vehicle_requests.*')
-            ->with(['requester', 'trip'])
+            ->with(['requester', 'trip', 'ride.trip'])
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
@@ -61,11 +61,14 @@ class VehicleRequestController extends Controller
         if ($status = $request->query('status')) {
             if ($status === 'completed') {
                 $query->where('status', 'approved')
-                    ->whereHas('trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed'));
+                    ->where(fn ($own) => $own
+                        ->whereHas('trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed'))
+                        ->orWhereHas('ride.trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed')));
             } else {
                 $query->where('status', $status);
                 if ($status === 'approved') {
-                    $query->whereDoesntHave('trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed'));
+                    $query->whereDoesntHave('trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed'))
+                        ->whereDoesntHave('ride.trip', fn ($tripQuery) => $tripQuery->where('trip_status', 'completed'));
                 }
             }
         }
@@ -110,7 +113,7 @@ class VehicleRequestController extends Controller
                                 $requesterQuery
                                     ->where('first_name', 'like', $pattern)
                                     ->orWhere('last_name', 'like', $pattern)
-                                    ->orWhere('email', 'like', $pattern);
+                                    ->orWhere('username', 'like', $pattern);
                             });
                     });
                 }
@@ -133,6 +136,7 @@ class VehicleRequestController extends Controller
         $requests = VehicleRequest::with('requester')
             ->where('status', 'approved')
             ->whereDoesntHave('trip')
+            ->whereDoesntHave('ride')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get();
@@ -211,12 +215,26 @@ class VehicleRequestController extends Controller
 
         $this->allocations->completeFinishedTrips();
 
-        return new VehicleRequestResource($vehicleRequest->load(['requester', 'trip']));
+        return new VehicleRequestResource($vehicleRequest->load(['requester', 'trip', 'ride.trip.vehicle', 'ride.trip.driver', 'ride.routeStop.place']));
     }
 
     public function updateStatus(UpdateVehicleRequestStatusRequest $request, VehicleRequest $vehicleRequest)
     {
         $isApproved = $request->status === 'approved';
+
+        // A request pending because of a date change also closes its date change record.
+        if (! $isApproved) {
+            // A disapproved request no longer rides along on a shared trip.
+            $vehicleRequest->ride()->delete();
+
+            $this->allocations->disapproveDateChange(
+                $vehicleRequest,
+                (int) $request->user()->id,
+                (string) $request->remarks
+            );
+
+            return new VehicleRequestResource($vehicleRequest->fresh('requester'));
+        }
 
         $vehicleRequest->update([
             'status' => $request->status,
@@ -248,11 +266,38 @@ class VehicleRequestController extends Controller
         );
 
         // A trip that already started or finished cannot be undone by editing the request.
+        // A trip cancelled for a pending date change may still be edited (the request is pending).
         abort_if(
-            $trip && $trip->trip_status !== 'scheduled',
+            $trip && ! in_array($trip->trip_status, ['scheduled', 'cancelled'], true),
             422,
             "This request can no longer be edited because its trip is already {$trip?->trip_status}."
         );
+
+        // A request riding along on a shared trip: like editing a request, it leaves the ride and is
+        // pending again, so an Admin can approve the new details and add it to a trip again.
+        $ride = $vehicleRequest->ride()->with('trip')->first();
+        if ($wasApproved && ! $trip && $ride) {
+            abort_if(
+                $ride->trip && ! in_array($ride->trip->trip_status, ['scheduled', 'cancelled'], true),
+                422,
+                "This request can no longer be edited because its shared trip is already {$ride->trip->trip_status}."
+            );
+
+            DB::transaction(function () use ($vehicleRequest, $ride, $validated) {
+                $ride->delete();
+                $vehicleRequest->update([
+                    ...array_diff_key($validated, ['edit_reason' => true]),
+                    'status' => 'pending',
+                    'approved_by' => null,
+                    'approved_date' => null,
+                ]);
+            });
+
+            return response()->json([
+                'message' => 'Request updated. It left the shared ride and is pending again until an Admin approves the new details.',
+                'data' => new VehicleRequestResource($vehicleRequest->fresh(['requester', 'approver'])),
+            ]);
+        }
 
         if ($wasApproved) {
             abort_unless($trip, 422, 'An approved request with no trip cannot create a date change.');
@@ -261,72 +306,40 @@ class VehicleRequestController extends Controller
                 422,
                 "This trip is already {$trip->trip_status} and cannot be modified."
             );
-            abort_if(
-                RescheduleRequest::where('trip_id', $trip->id)->where('status', 'pending')->exists(),
-                422,
-                'This trip already has a pending Date Change Request.'
-            );
-
-            $oldDate = $trip->trip_date->toDateString();
-            $newDate = $validated['trip_date'] ?? $oldDate;
-            $oldEndDate = $vehicleRequest->trip_end_date?->toDateString() ?? $oldDate;
-            [, $newEndDate] = $this->allocations->tripRange(
+            // Same as a Date Change Request: the trip is released and the request is pending again.
+            $this->allocations->submitDateChange(
                 $vehicleRequest,
-                $newDate,
-                $validated['trip_end_date'] ?? null
+                $trip,
+                $user,
+                array_intersect_key($validated, array_flip([
+                    'trip_date', 'trip_end_date', 'departure_time', 'estimated_return_time',
+                    'destination', 'purpose', 'trip_type', 'passengers', 'number_of_passengers',
+                ])),
+                $validated['edit_reason']
             );
-            $oldTripType = $vehicleRequest->trip_type;
-            $newTripType = $oldTripType;
-            $oldDeparture = substr((string) $trip->departure_time, 0, 5);
-            $newDeparture = substr((string) ($validated['departure_time'] ?? $oldDeparture), 0, 5);
-            $oldReturn = $trip->estimated_return_time ? substr((string) $trip->estimated_return_time, 0, 5) : null;
-            $newReturn = isset($validated['estimated_return_time'])
-                ? substr((string) $validated['estimated_return_time'], 0, 5)
-                : $oldReturn;
-            $oldPassengers = $vehicleRequest->number_of_passengers;
-            $newPassengers = (int) ($validated['number_of_passengers'] ?? $oldPassengers);
-            $oldAuthorizedPassengers = $vehicleRequest->passengers;
-            $newAuthorizedPassengers = $oldAuthorizedPassengers;
-            $oldDestination = $trip->destination;
-            $newDestination = $oldDestination;
-            $oldPurpose = $trip->purpose;
-            $newPurpose = $oldPurpose;
-
-            abort_if(
-                $newDate === $oldDate
-                    && $newEndDate === $oldEndDate
-                    && $newDeparture === $oldDeparture
-                    && $newReturn === $oldReturn,
-                422,
-                'No trip dates or times were changed.'
-            );
-
-            RescheduleRequest::create([
-                'trip_id' => $trip->id,
-                'requested_by' => $user->id,
-                'old_date' => $oldDate,
-                'new_date' => $newDate,
-                'old_trip_end_date' => $oldEndDate,
-                'new_trip_end_date' => $newEndDate,
-                'old_trip_type' => $oldTripType,
-                'new_trip_type' => $newTripType,
-                'old_departure_time' => $oldDeparture,
-                'new_departure_time' => $newDeparture,
-                'old_estimated_return_time' => $oldReturn,
-                'new_estimated_return_time' => $newReturn,
-                'old_destination' => $oldDestination,
-                'new_destination' => $newDestination,
-                'old_purpose' => $oldPurpose,
-                'new_purpose' => $newPurpose,
-                'old_number_of_passengers' => $oldPassengers,
-                'new_number_of_passengers' => $newPassengers,
-                'old_authorized_passengers' => $oldAuthorizedPassengers,
-                'new_authorized_passengers' => $newAuthorizedPassengers,
-                'reason' => $validated['edit_reason'],
-                'status' => 'pending',
-            ]);
         } else {
             DB::transaction(function () use ($vehicleRequest, $trip, $validated) {
+                if ($trip?->trip_status === 'cancelled') {
+                    // Keep the cancelled trip (it holds the date change history); the pending
+                    // date change now asks for the edited schedule, so its deadline follows it.
+                    $vehicleRequest->update($validated);
+                    RescheduleRequest::where('trip_id', $trip->id)
+                        ->where('status', 'pending')
+                        ->update([
+                            'new_date' => $vehicleRequest->trip_date,
+                            'new_trip_end_date' => $vehicleRequest->trip_end_date,
+                            'new_departure_time' => substr((string) $vehicleRequest->departure_time, 0, 5),
+                            'new_estimated_return_time' => $vehicleRequest->estimated_return_time
+                                ? substr((string) $vehicleRequest->estimated_return_time, 0, 5)
+                                : null,
+                            'new_destination' => $vehicleRequest->destination,
+                            'new_purpose' => $vehicleRequest->purpose,
+                            'new_number_of_passengers' => $vehicleRequest->number_of_passengers,
+                        ]);
+
+                    return;
+                }
+
                 if ($trip) {
                     $this->releaseTrip($trip);
                 }
@@ -337,7 +350,7 @@ class VehicleRequestController extends Controller
 
         return response()->json([
             'message' => $wasApproved
-                ? 'Date Change Request submitted successfully.'
+                ? 'Date Change Request submitted. Your request is pending again until an Admin approves the new schedule.'
                 : 'Vehicle request updated successfully.',
             'data' => new VehicleRequestResource($vehicleRequest->fresh(['requester', 'approver'])),
         ]);
@@ -349,22 +362,7 @@ class VehicleRequestController extends Controller
      */
     private function releaseTrip(Trip $trip): void
     {
-        $vehicleId = $trip->vehicle_id;
-        $driverId = $trip->driver_id;
-
+        // Vehicle and driver availability is read from active trips, so deleting the trip frees them.
         $trip->delete();
-
-        $stillUsed = fn (string $column, int $id) => Trip::where($column, $id)
-            ->whereIn('trip_status', AllocationService::ACTIVE)
-            ->exists();
-
-        if (! $stillUsed('vehicle_id', $vehicleId)) {
-            // Only an "in use" vehicle is reset, so a vehicle under maintenance keeps its status.
-            Vehicle::where('id', $vehicleId)->where('status', 'in_use')->update(['status' => 'available']);
-        }
-
-        if (! $stillUsed('driver_id', $driverId)) {
-            Driver::where('id', $driverId)->update(['is_available' => true, 'assigned_vehicle_id' => null]);
-        }
     }
 }

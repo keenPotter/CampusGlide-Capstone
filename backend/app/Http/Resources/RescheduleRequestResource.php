@@ -14,6 +14,8 @@ class RescheduleRequestResource extends JsonResource
         return [
             'id' => $this->id,
             'status' => $this->status,
+            // Last day an Admin can decide; a pending request expires after it.
+            'decision_deadline' => $this->decisionDeadline(),
             'old_date' => $this->old_date?->toDateString(),
             'new_date' => $this->new_date?->toDateString(),
             'old_departure_time' => $this->old_departure_time,

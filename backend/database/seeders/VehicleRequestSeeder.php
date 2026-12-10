@@ -56,7 +56,7 @@ class VehicleRequestSeeder extends Seeder
 
             // ---------- Pending ----------
             $this->row(10, 5, -3,  [2, 2],     'inclusive', ['08:00:00', '16:00:00'], 'Municipal Hall, Bambang, Nueva Vizcaya', 'Meeting with the municipal planning office on the campus expansion project', 'Marife Aliaga and 2 faculty members', 3, 'pending'),
-            $this->row(11, 6, -6,  [5, 5],     'inclusive', ['09:00:00', '15:30:00'], 'Provincial Health Office, Bayombong, Nueva Vizcaya', 'Meeting with the health office on the nursing students community program', 'Krizsha Ellaine Salinas and 4 faculty members', 5, 'pending', -2, null, null, 'The provincial health office moved the meeting to a later date.'),
+            $this->row(11, 6, -6,  [5, 5],     'inclusive', ['09:00:00', '15:30:00'], 'Provincial Health Office, Bayombong, Nueva Vizcaya', 'Meeting with the health office on the nursing students community program', 'Krizsha Ellaine Salinas and 4 faculty members', 5, 'pending', -2),
             $this->row(12, 4, -3,  [20, 21],   'exclusive', ['05:00:00', '19:00:00'], 'CHED Central Office, Quezon City, Metro Manila', 'Meeting with CHED officials on program accreditation', 'Wilfredo Dumale Jr. and 2 university officials', 3, 'pending'),
 
             // ---------- Approved: needs reassignment (vehicle 1 has tire service on this date) ----------
@@ -118,7 +118,6 @@ class VehicleRequestSeeder extends Seeder
         ?int $decided = null,
         ?int $approver = null,
         ?string $reason = null,
-        ?string $editReason = null,
     ): array {
         $sentAt = SeedDates::at($sent, sprintf('%02d:%02d:00', 8 + $id % 8, ($id * 7) % 60));
         $decidedAt = $decided === null ? null : SeedDates::at($decided, '10:00:00');
@@ -138,7 +137,6 @@ class VehicleRequestSeeder extends Seeder
             'number_of_passengers' => $count,
             'status' => $status,
             'disapproval_reason' => $reason,
-            'edit_reason' => $editReason,
             'approved_by' => $approver,
             'approved_date' => $status === 'approved' ? $decidedAt : null,
             'created_at' => $sentAt,

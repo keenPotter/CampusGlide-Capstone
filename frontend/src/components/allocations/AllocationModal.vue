@@ -134,6 +134,7 @@ async function loadOptions() {
           start_time: String(current.trip.departure_time || '').slice(0, 5),
           end_time: String(current.trip.estimated_return_time || '').slice(0, 5),
           ignore_trip_id: current.trip.id,
+          passengers: current.vehicle_request?.number_of_passengers || undefined,
         },
       }),
     )

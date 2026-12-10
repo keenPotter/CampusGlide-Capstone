@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Models\RescheduleRequest;
+use App\Models\TripStatusUpdate;
 
 /**
  * The field names match what the frontend trip schedule pages read
@@ -12,6 +13,93 @@ use App\Models\RescheduleRequest;
  */
 class TripResource extends JsonResource
 {
+    /** Relations to load for the driver status fields (driver_status, status_updates, next_statuses). */
+    public const WITH_STATUS = [
+        'allocation', 'driver', 'vehicle', 'vehicleRequest.requester', 'cancelledBy',
+        'latestStatusUpdate', 'statusUpdates.updatedBy',
+        ...self::WITH_SHARING_FOR_TRIP,
+    ];
+
+    /** Relations to load for the sharing fields, from a trip. */
+    public const WITH_SHARING_FOR_TRIP = [
+        'routeStop.route', 'routeStop.place', 'riders.vehicleRequest.requester', 'riders.routeStop.place',
+    ];
+
+    /**
+     * Sharing fields: whether the trip is shareable, its route and farthest stop, seats left on each leg
+     * and the requests riding along. Filled only when the sharing relations are loaded.
+     */
+    public static function sharing($trip): array
+    {
+        if (! $trip->relationLoaded('riders')) {
+            return [];
+        }
+
+        $stop = $trip->routeStop;
+
+        return [
+            'sharing' => [
+                'is_shareable' => (bool) $trip->is_shareable,
+                'route_id' => $stop?->route_id,
+                'route' => $stop?->route?->name,
+                'route_stop_id' => $stop?->id,
+                'farthest_stop' => $stop?->name,
+                'seats_left' => $trip->seatsLeft(),
+                'accepts_riders' => $trip->acceptsRiders(),
+                'riders' => $trip->riders->map(fn (\App\Models\TripRider $rider) => [
+                    'id' => $rider->id,
+                    'vehicle_request_id' => $rider->vehicle_request_id,
+                    'requester' => $rider->vehicleRequest?->requester?->full_name ?? $rider->vehicleRequest?->requester_name,
+                    'requester_id' => $rider->vehicleRequest?->requester_id,
+                    'destination' => $rider->vehicleRequest?->destination,
+                    'number_of_passengers' => (int) $rider->vehicleRequest?->number_of_passengers,
+                    'stop' => $rider->routeStop?->name,
+                    'route_stop_id' => $rider->route_stop_id,
+                    'leg' => $rider->leg,
+                    'leg_label' => \App\Models\TripRider::LEG_LABELS[$rider->leg] ?? $rider->leg,
+                ])->values(),
+            ],
+        ];
+    }
+
+    /** Driver status fields; filled only when the status relations are loaded. */
+    public static function driverStatus($trip): array
+    {
+        if (! $trip->relationLoaded('latestStatusUpdate')) {
+            return [];
+        }
+
+        $latest = $trip->latestStatusUpdate;
+        $next = in_array($trip->trip_status, ['scheduled', 'in_progress'], true)
+            ? TripStatusUpdate::NEXT[$latest?->status ?? ''] ?? []
+            : [];
+
+        return [
+            'driver_status' => $latest ? [
+                'status' => $latest->status,
+                'label' => $latest->label(),
+                'recorded_at' => $latest->recorded_at?->toIso8601String(),
+                'planned_pickup_at' => $latest->planned_pickup_at?->format('Y-m-d H:i'),
+            ] : null,
+            // Set while the driver is back on campus: the vehicle and driver are free until then.
+            'free_until' => $trip->relationLoaded('statusUpdates') ? $trip->freeUntil()?->format('Y-m-d H:i') : null,
+            'next_statuses' => array_map(
+                fn (string $status) => ['status' => $status, 'label' => TripStatusUpdate::LABELS[$status]],
+                $next
+            ),
+            'status_updates' => $trip->relationLoaded('statusUpdates')
+                ? $trip->statusUpdates->map(fn (TripStatusUpdate $update) => [
+                    'status' => $update->status,
+                    'label' => $update->label(),
+                    'recorded_at' => $update->recorded_at?->toIso8601String(),
+                    'planned_pickup_at' => $update->planned_pickup_at?->format('Y-m-d H:i'),
+                    'note' => $update->note,
+                    'updated_by' => $update->updatedBy?->full_name,
+                ])->values()
+                : [],
+        ];
+    }
+
     public function toArray(Request $request): array
     {
         $vehicleRequest = $this->vehicleRequest;
@@ -78,6 +166,8 @@ class TripResource extends JsonResource
                 'name' => $this->driver->full_name,
                 'contact_number' => $this->driver->contact_number,
             ] : null,
+            ...self::driverStatus($this->resource),
+            ...self::sharing($this->resource),
         ];
     }
 }

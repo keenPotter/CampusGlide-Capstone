@@ -105,6 +105,7 @@ async function loadOptions(item, request) {
         start_time: startTime || undefined,
         end_time: endTime || undefined,
         ignore_trip_id: trip.id,
+        passengers: item.new_number_of_passengers || item.old_number_of_passengers || undefined,
       },
     }))
     if (request !== optionsRequest) return

@@ -69,7 +69,7 @@ class TripReportTest extends TestCase
 
     private function createDriver(string $lastName): Driver
     {
-        return Driver::create([
+        return $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => $lastName,
             'license_number' => "REPORT-LICENSE-{$lastName}",

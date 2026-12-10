@@ -51,7 +51,7 @@ class MaintenanceAllocationConflictTest extends TestCase
     {
         $administrator = User::factory()->create(['role' => 'administrator']);
         $date = now()->addDays(5)->toDateString();
-        $vehicle = $this->createVehicle('in_use');
+        $vehicle = $this->createVehicle('available');
         $driver = $this->createDriver();
         $this->createTrip($vehicle, $driver, $date);
 
@@ -73,7 +73,7 @@ class MaintenanceAllocationConflictTest extends TestCase
         $administrator = User::factory()->create(['role' => 'administrator']);
         $maintenanceDate = now()->addDays(5)->toDateString();
         $tripDate = now()->addDays(6)->toDateString();
-        $vehicle = $this->createVehicle('in_use');
+        $vehicle = $this->createVehicle('available');
         $driver = $this->createDriver();
         $maintenance = $this->createMaintenance($vehicle, $maintenanceDate);
         $this->createTrip($vehicle, $driver, $tripDate);
@@ -91,28 +91,49 @@ class MaintenanceAllocationConflictTest extends TestCase
         ]);
     }
 
-    public function test_vehicle_and_driver_can_be_reused_for_an_overlapping_trip_and_show_the_scheduled_destination(): void
+    public function test_vehicle_and_driver_cannot_be_assigned_to_an_overlapping_trip(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);
         $date = now()->addDays(5)->toDateString();
-        $vehicle = $this->createVehicle('in_use');
+        $vehicle = $this->createVehicle('available');
         $driver = $this->createDriver();
         $this->createTrip($vehicle, $driver, $date, '08:00:00', '17:00:00', 'Main Campus');
-        $nextRequest = $this->createApprovedRequest($date, '08:00:00', '17:00:00');
+        $nextRequest = $this->createApprovedRequest($date, '08:30:00', '10:00:00');
 
         $this->actingAs($administrator, 'sanctum')
             ->getJson('/api/allocation-options?' . http_build_query([
                 'start_date' => $date,
                 'end_date' => $date,
-                'start_time' => '08:00',
-                'end_time' => '17:00',
+                'start_time' => '08:30',
+                'end_time' => '10:00',
                 'skip_completion' => 1,
             ]))
             ->assertOk()
-            ->assertJsonPath('vehicles.0.available', true)
+            ->assertJsonPath('vehicles.0.available', false)
             ->assertJsonPath('vehicles.0.scheduled_trips.0.destination', 'Main Campus')
-            ->assertJsonPath('drivers.0.available', true)
-            ->assertJsonPath('drivers.0.scheduled_trips.0.destination', 'Main Campus');
+            ->assertJsonPath('drivers.0.available', false);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $nextRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('conflicts.0.type', 'vehicle')
+            ->assertJsonPath('conflicts.1.type', 'driver');
+
+        $this->assertDatabaseCount('trips', 1);
+    }
+
+    public function test_back_to_back_trips_on_the_same_day_can_share_a_vehicle_and_driver(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(5)->toDateString();
+        $vehicle = $this->createVehicle('available');
+        $driver = $this->createDriver();
+        $this->createTrip($vehicle, $driver, $date, '08:00:00', '12:00:00');
+        $nextRequest = $this->createApprovedRequest($date, '12:00:00', '15:00:00');
 
         $this->actingAs($administrator, 'sanctum')
             ->postJson('/api/allocations', [
@@ -125,12 +146,41 @@ class MaintenanceAllocationConflictTest extends TestCase
         $this->assertDatabaseCount('trips', 2);
     }
 
-    private function createVehicle(string $status = 'available'): Vehicle
+    public function test_request_with_more_passengers_than_seats_cannot_be_allocated(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(5)->toDateString();
+        $vehicle = $this->createVehicle(capacity: 4);
+        $driver = $this->createDriver();
+        $request = $this->createApprovedRequest($date);
+        $request->update(['number_of_passengers' => 13]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/allocation-options?' . http_build_query([
+                'start_date' => $date,
+                'passengers' => 13,
+                'skip_completion' => 1,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('vehicles.0.available', false);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $request->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('vehicle_id');
+    }
+
+    private function createVehicle(string $status = 'available', ?int $capacity = null): Vehicle
     {
         return Vehicle::create([
             'plate_number' => 'TEST-001',
             'vehicle_model' => 'Test vehicle',
             'vehicle_type' => 'van',
+            'capacity' => $capacity,
             'status' => $status,
             'is_active' => true,
         ]);
@@ -138,7 +188,7 @@ class MaintenanceAllocationConflictTest extends TestCase
 
     private function createDriver(): Driver
     {
-        return Driver::create([
+        return $this->makeDriver([
             'first_name' => 'Taylor',
             'last_name' => 'Driver',
             'license_number' => 'TEST-LICENSE',
@@ -172,6 +222,7 @@ class MaintenanceAllocationConflictTest extends TestCase
     ): Trip
     {
         $request = $this->createApprovedRequest($date, $departureTime, $returnTime);
+        $request->update(['destination' => $destination]);
 
         return Trip::create([
             'vehicle_request_id' => $request->id,

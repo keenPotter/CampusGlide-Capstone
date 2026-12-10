@@ -18,7 +18,7 @@ class PostTravelReport extends Model
         'defects_observed',
         'defects_incurred',
         'remarks',
-        'drivers',
+        'driver_id',
         'arrival_at',
     ];
 
@@ -39,5 +39,11 @@ class PostTravelReport extends Model
     public function trip()
     {
         return $this->belongsTo(Trip::class);
+    }
+
+    /** The driver who actually drove (from the paper form; may differ from the trip's assigned driver). */
+    public function driver()
+    {
+        return $this->belongsTo(Driver::class);
     }
 }

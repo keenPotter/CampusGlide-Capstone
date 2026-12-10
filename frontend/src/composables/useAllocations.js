@@ -67,32 +67,19 @@ export function useAllocations() {
 
   onMounted(load)
 
-  // A vehicle or driver added from the allocation page shows up in the lists right away.
+  // A vehicle added, edited or removed on the allocation page updates the list right away.
+  // (Drivers are managed with their Driver accounts on the Users page.)
   function addVehicle(vehicle) {
     vehicles.value = [...vehicles.value, vehicle]
   }
 
-  function addDriver(driver) {
-    drivers.value = [...drivers.value, driver]
-  }
-
-  // Edited ones keep their place in the list.
   function updateVehicle(vehicle) {
     vehicles.value = vehicles.value.map((item) => (item.id === vehicle.id ? { ...item, ...vehicle } : item))
-  }
-
-  function updateDriver(driver) {
-    drivers.value = drivers.value.map((item) => (item.id === driver.id ? { ...item, ...driver } : item))
   }
 
   function removeVehicles(ids) {
     const gone = new Set(ids)
     vehicles.value = vehicles.value.filter((item) => !gone.has(item.id))
-  }
-
-  function removeDrivers(ids) {
-    const gone = new Set(ids)
-    drivers.value = drivers.value.filter((item) => !gone.has(item.id))
   }
 
   /* ================= DERIVED DATA ================= */
@@ -194,10 +181,7 @@ export function useAllocations() {
     summaryRows,
     load,
     addVehicle,
-    addDriver,
     updateVehicle,
-    updateDriver,
     removeVehicles,
-    removeDrivers,
   }
 }

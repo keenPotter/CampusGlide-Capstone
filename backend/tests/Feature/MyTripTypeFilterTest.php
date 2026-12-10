@@ -22,7 +22,7 @@ class MyTripTypeFilterTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'TYPE-LICENSE-001',
@@ -76,7 +76,7 @@ class MyTripTypeFilterTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'MY-TRIPS-PAGE-LICENSE',
@@ -120,13 +120,13 @@ class MyTripTypeFilterTest extends TestCase
 
     public function test_driver_only_sees_trips_assigned_to_the_linked_driver_profile(): void
     {
-        $driverProfile = Driver::create([
+        $driverProfile = $this->makeDriver([
             'first_name' => 'Assigned',
             'last_name' => 'Driver',
             'license_number' => 'MY-TRIPS-DRIVER-001',
             'license_expiry_date' => '2030-12-31',
-        ]);
-        $otherDriver = Driver::create([
+        ], account: false);
+        $otherDriver = $this->makeDriver([
             'first_name' => 'Other',
             'last_name' => 'Driver',
             'license_number' => 'MY-TRIPS-DRIVER-002',

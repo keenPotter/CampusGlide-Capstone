@@ -22,6 +22,7 @@ const styles = {
   cancelled: danger,
   upcoming: secondary,
   overdue: danger,
+  expired: 'bg-neutral-100 text-ink-muted ring-line',
   in_progress: 'bg-blue-50 text-blue-700 ring-blue-200',
 }
 

@@ -16,6 +16,7 @@ import PaginationBar from '@/components/ui/PaginationBar.vue'
 import LoadError from '@/components/ui/LoadError.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import TripModificationModal from '@/components/allocations/TripModificationModal.vue'
+import DriverStatusPanel from '@/components/trip-schedule/DriverStatusPanel.vue'
 
 const toast = useToast()
 const auth = useAuthStore()
@@ -177,6 +178,11 @@ function openTripModification(trip) {
   selectedTrip.value = trip
 }
 
+// A status update returns the refreshed trip; a finished trip may leave the current filter.
+function onStatusUpdated(updated) {
+  trips.value = trips.value.map((trip) => (trip.id === updated.id ? { ...trip, ...updated } : trip))
+}
+
 async function onTripSaved(message) {
   selectedTrip.value = null
   toast.success(message)
@@ -306,6 +312,14 @@ async function onTripSaved(message) {
               </p>
             </div>
           </div>
+          <!-- Drivers report departed / arrived / back on campus here; faculty see the live status. -->
+          <DriverStatusPanel
+            v-if="auth.isDriver || trip.driver_status"
+            :trip="trip"
+            :can-update="auth.isDriver"
+            :compact="!auth.isDriver"
+            @updated="onStatusUpdated"
+          />
           <div v-if="canModifyTrip(trip)" class="flex justify-end">
             <BaseButton
               size="sm"

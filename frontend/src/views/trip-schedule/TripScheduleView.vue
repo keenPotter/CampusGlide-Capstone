@@ -109,6 +109,14 @@ const {
   isNewTrip,
 } = useTripSchedule({ tripsEndpoint: props.driverMode ? '/my-trips' : '/trips' })
 
+// After a driver status update, show the new status right away, then refresh the calendar.
+function onStatusUpdated(updated) {
+  const merge = (trip) => (Number(trip.id) === Number(updated.id) ? { ...trip, ...updated } : trip)
+  activeTrip.value = merge(activeTrip.value)
+  activeTrips.value = activeTrips.value.map(merge)
+  fetchTrips()
+}
+
 const monthPaginationMeta = computed(() => ({
   current_page: monthPage.value,
   last_page: Math.max(1, Math.ceil(monthTrips.value.length / MONTH_PAGE_SIZE)),
@@ -281,8 +289,10 @@ onMounted(() => {
       :date-label="activeDateLabel"
       :rows="tripDetailRows"
       :is-new-trip="isNewTrip"
+      can-update-status
       @select-trip="selectModalTrip"
       @close="closeTripModal"
+      @status-updated="onStatusUpdated"
     />
   </div>
 </template>

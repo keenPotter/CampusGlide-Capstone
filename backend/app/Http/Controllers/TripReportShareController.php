@@ -20,12 +20,12 @@ class TripReportShareController extends Controller
             ->whereIn('role', [User::ROLE_ADMINISTRATOR, User::ROLE_SUPER_ADMIN])
             ->where('is_active', true)
             ->where('id', '!=', $request->user()->id)
-            ->orderBy('email')
+            ->orderBy('username')
             ->get()
             ->map(fn (User $user) => [
                 'id' => $user->id,
                 'name' => $user->full_name,
-                'email' => $user->email,
+                'username' => $user->username,
             ])
             ->values();
 

@@ -17,12 +17,12 @@ class AdministratorGovernanceTest extends TestCase
         User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
 
         $this->actingAs($superAdmin, 'sanctum')
-            ->postJson('/api/register', $this->registrationData('new.admin@example.test', User::ROLE_ADMINISTRATOR))
+            ->postJson('/api/register', $this->registrationData('new.admin', User::ROLE_ADMINISTRATOR))
             ->assertUnprocessable()
             ->assertJsonValidationErrors('role');
 
         $this->actingAs($superAdmin, 'sanctum')
-            ->postJson('/api/register', $this->registrationData('new.super@example.test', User::ROLE_SUPER_ADMIN))
+            ->postJson('/api/register', $this->registrationData('new.super', User::ROLE_SUPER_ADMIN))
             ->assertUnprocessable()
             ->assertJsonValidationErrors('role');
 
@@ -39,7 +39,7 @@ class AdministratorGovernanceTest extends TestCase
             ->putJson("/api/users/{$staff->id}", [
                 'first_name' => $staff->first_name,
                 'last_name' => $staff->last_name,
-                'email' => $staff->email,
+                'username' => $staff->username,
                 'position' => $staff->position,
                 'phone_number' => $staff->phone_number,
                 'role' => User::ROLE_ADMINISTRATOR,
@@ -53,7 +53,7 @@ class AdministratorGovernanceTest extends TestCase
             ->putJson("/api/users/{$administrator->id}", [
                 'first_name' => $administrator->first_name,
                 'last_name' => $administrator->last_name,
-                'email' => $administrator->email,
+                'username' => $administrator->username,
                 'position' => $administrator->position,
                 'phone_number' => $administrator->phone_number,
                 'role' => User::ROLE_STAFF,
@@ -77,7 +77,7 @@ class AdministratorGovernanceTest extends TestCase
             ->putJson("/api/users/{$administrator->id}", [
                 'first_name' => $administrator->first_name,
                 'last_name' => $administrator->last_name,
-                'email' => $administrator->email,
+                'username' => $administrator->username,
                 'position' => $administrator->position,
                 'phone_number' => $administrator->phone_number,
                 'role' => User::ROLE_ADMINISTRATOR,
@@ -89,16 +89,16 @@ class AdministratorGovernanceTest extends TestCase
     public function test_super_admin_can_create_a_driver_login_linked_to_an_existing_driver_profile(): void
     {
         $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Fleet',
             'last_name' => 'Driver',
             'license_number' => 'GOV-DRIVER-001',
             'license_expiry_date' => '2030-12-31',
-        ]);
+        ], account: false);
 
         $response = $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/register', [
-                ...$this->registrationData('driver.account@example.test', User::ROLE_DRIVER),
+                ...$this->registrationData('driver.account', User::ROLE_DRIVER),
                 'driver_id' => $driver->id,
             ])
             ->assertCreated()
@@ -129,12 +129,12 @@ class AdministratorGovernanceTest extends TestCase
     public function test_super_admin_can_be_bootstrapped_from_an_active_admin_account(): void
     {
         $administrator = User::factory()->create([
-            'email' => 'bootstrap.admin@example.test',
+            'username' => 'bootstrap.admin',
             'role' => User::ROLE_ADMINISTRATOR,
         ]);
         $secondAdministrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
 
-        $this->artisan('users:promote-super-admin', ['email' => $administrator->email])
+        $this->artisan('users:promote-super-admin', ['username' => $administrator->username])
             ->assertExitCode(0);
 
         $this->assertSame(User::ROLE_SUPER_ADMIN, $administrator->fresh()->role);
@@ -145,7 +145,7 @@ class AdministratorGovernanceTest extends TestCase
             'target_id' => (string) $administrator->id,
         ]);
 
-        $this->artisan('users:promote-super-admin', ['email' => $secondAdministrator->email])
+        $this->artisan('users:promote-super-admin', ['username' => $secondAdministrator->username])
             ->assertExitCode(1);
         $this->assertSame(User::ROLE_ADMINISTRATOR, $secondAdministrator->fresh()->role);
     }
@@ -168,7 +168,7 @@ class AdministratorGovernanceTest extends TestCase
 
         $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/register', [
-                ...$this->registrationData('invalid.name@example.test'),
+                ...$this->registrationData('invalid.name'),
                 'first_name' => 'Test3',
                 'phone_number' => '0917ABC1234',
             ])
@@ -185,7 +185,7 @@ class AdministratorGovernanceTest extends TestCase
             ->putJson("/api/users/{$staff->id}", [
                 'first_name' => 'Jordan2',
                 'last_name' => $staff->last_name,
-                'email' => $staff->email,
+                'username' => $staff->username,
                 'phone_number' => '0917ABC1234',
                 'role' => User::ROLE_STAFF,
             ])
@@ -206,7 +206,7 @@ class AdministratorGovernanceTest extends TestCase
 
         $this->assertDatabaseHas('users', [
             'id' => $user->id,
-            'email' => $user->email,
+            'username' => $user->username,
             'is_active' => false,
         ]);
         $this->assertDatabaseMissing('personal_access_tokens', ['id' => $token->id]);
@@ -217,7 +217,7 @@ class AdministratorGovernanceTest extends TestCase
         return [
             'first_name' => 'Test',
             'last_name' => 'Administrator',
-            'email' => $email,
+            'username' => $email,
             'password' => 'StrongPassword123!',
             'password_confirmation' => 'StrongPassword123!',
             'role' => $role,

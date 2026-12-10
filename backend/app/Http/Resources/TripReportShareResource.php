@@ -16,7 +16,7 @@ class TripReportShareResource extends JsonResource
             'sender' => [
                 'id' => $this->sender->id,
                 'name' => $this->sender->full_name,
-                'email' => $this->sender->email,
+                'username' => $this->sender->username,
             ],
         ];
     }

@@ -63,7 +63,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Staff',
             'last_name' => 'Driver',
             'license_number' => 'STAFF-LICENSE-002',
@@ -134,7 +134,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'vehicle_model' => 'Replacement Van',
             'vehicle_type' => 'van',
         ]);
-        $replacementDriver = Driver::create([
+        $replacementDriver = $this->makeDriver([
             'first_name' => 'Replacement',
             'last_name' => 'Driver',
             'license_number' => 'STAFF-REASSIGN-LICENSE-001',
@@ -174,7 +174,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Fleet',
             'last_name' => 'Support',
             'license_number' => 'FLEET-ROLE-LICENSE-001',
@@ -198,27 +198,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
                 ])
                 ->assertForbidden();
             $this->actingAs($operator, 'sanctum')
-                ->postJson('/api/allocation-drivers', [
-                    'name' => 'New Driver',
-                    'contact_number' => '09171234567',
-                    'license_number' => 'FLEET-ROLE-LICENSE-002',
-                    'license_expiry_date' => '2030-12-31',
-                ])
-                ->assertForbidden();
-            $this->actingAs($operator, 'sanctum')
-                ->putJson("/api/allocation-drivers/{$driver->id}", [
-                    'first_name' => 'Fleet',
-                    'last_name' => 'Support Updated',
-                    'contact_number' => '09171234567',
-                    'license_number' => $driver->license_number,
-                    'license_expiry_date' => '2030-12-31',
-                ])
-                ->assertForbidden();
-            $this->actingAs($operator, 'sanctum')
                 ->postJson('/api/allocation-vehicles/remove', ['ids' => [$vehicle->id]])
-                ->assertForbidden();
-            $this->actingAs($operator, 'sanctum')
-                ->postJson('/api/allocation-drivers/remove', ['ids' => [$driver->id]])
                 ->assertForbidden();
         }
 
@@ -230,15 +210,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ])
             ->assertOk();
         $this->actingAs($superAdmin, 'sanctum')
-            ->putJson("/api/allocation-drivers/{$driver->id}", [
-                'first_name' => 'Fleet',
-                'last_name' => 'Support Updated',
-                'contact_number' => '09171234567',
-                'license_number' => $driver->license_number,
-                'license_expiry_date' => '2030-12-31',
-            ])
-            ->assertOk();
-        $this->actingAs($superAdmin, 'sanctum')
             ->postJson('/api/allocation-vehicles/remove', ['ids' => [$vehicle->id]])
             ->assertOk();
         $this->assertDatabaseHas('audit_logs', [
@@ -246,9 +217,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'target_table' => 'vehicles',
             'target_id' => (string) $vehicle->id,
         ]);
-        $this->actingAs($superAdmin, 'sanctum')
-            ->postJson('/api/allocation-drivers/remove', ['ids' => [$driver->id]])
-            ->assertOk();
     }
 
     public function test_staff_can_send_approved_trip_tickets_to_admins_and_super_admins(): void
@@ -370,7 +338,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             'vehicle_model' => 'Test Van',
             'vehicle_type' => 'van',
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Test',
             'last_name' => 'Driver',
             'license_number' => 'STAFF-LICENSE-001',

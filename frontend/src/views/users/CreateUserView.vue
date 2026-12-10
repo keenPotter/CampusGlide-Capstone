@@ -19,7 +19,7 @@ function emptyForm() {
   return {
     first_name: '',
     last_name: '',
-    email: '',
+    username: '',
     position: '',
     phone_number: '',
     password: '',
@@ -106,10 +106,10 @@ async function submit() {
 
           <div class="sm:col-span-2">
             <BaseInput
-              v-model="form.email"
-              label="Email"
-              type="email"
-              :error="errors.email"
+              v-model="form.username"
+              label="Username"
+              placeholder="e.g. tony.basatan"
+              :error="errors.username"
               required
             />
           </div>

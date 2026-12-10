@@ -5,8 +5,8 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 
-// Removes one or more drivers or vehicles from the allocation page.
-// Step 1: pick from the list. Step 2: confirm. Open when `kind` is 'driver' or 'vehicle'.
+// Removes one or more vehicles from the allocation page (Super Admin).
+// Step 1: pick from the list. Step 2: confirm. Open when `kind` is 'vehicle'.
 // Sends `removed` with { kind, ids, deleted, archived }.
 const props = defineProps({
   kind: { type: String, default: '' },
@@ -17,8 +17,8 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'removed'])
 
-const isDriver = computed(() => props.kind === 'driver')
-const noun = computed(() => (isDriver.value ? 'driver' : 'vehicle'))
+// Vehicles only: drivers are deactivated with their Driver account on the Users page.
+const noun = computed(() => 'vehicle')
 
 const search = ref('')
 const selected = ref(new Set())
@@ -37,13 +37,11 @@ watch(
 )
 
 function title(item) {
-  return isDriver.value ? item.name : `${item.vehicle_model} · ${item.plate_number}`
+  return `${item.vehicle_model} · ${item.plate_number}`
 }
 
 function detail(item) {
-  return isDriver.value
-    ? [item.contact_number, item.license_number && `Lic. ${item.license_number}`].filter(Boolean).join(' · ')
-    : `Capacity: ${item.capacity ?? '—'}`
+  return `Capacity: ${item.capacity ?? '—'}`
 }
 
 const filtered = computed(() => {
@@ -80,8 +78,7 @@ async function remove() {
   formError.value = ''
   removing.value = true
   try {
-    const path = isDriver.value ? '/allocation-drivers/remove' : '/allocation-vehicles/remove'
-    const result = unwrap(await api.post(path, { ids: [...selected.value] }))
+    const result = unwrap(await api.post('/allocation-vehicles/remove', { ids: [...selected.value] }))
     emit('removed', { kind: props.kind, ...result })
   } catch (error) {
     const errors = validationErrors(error)
@@ -96,7 +93,7 @@ async function remove() {
 <template>
   <BaseModal
     :open="Boolean(kind)"
-    :title="isDriver ? 'Remove drivers' : 'Remove vehicles'"
+    title="Remove vehicles"
     :subtitle="`Select the ${noun}s to remove, then click Confirm.`"
     @close="emit('close')"
   >
@@ -145,7 +142,7 @@ async function remove() {
       </ul>
 
       <p class="text-small text-ink-muted">
-        {{ isDriver ? 'Drivers' : 'Vehicles' }} with past trips or records are archived instead of
+        Vehicles with past trips or records are archived instead of
         deleted, so trip history stays intact.
       </p>
 

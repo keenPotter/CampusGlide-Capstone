@@ -1,7 +1,7 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import api, { errorMessage, validationErrors } from '@/lib/api'
-import { toTimeInput } from '@/lib/format'
+import { formatDate, toDateString, toTimeInput } from '@/lib/format'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
@@ -26,6 +26,17 @@ const formError = ref('')
 const saving = ref(false)
 
 const isApproved = () => props.trip?.vehicle_request?.status === 'approved'
+
+// Date changes must be asked for at least this many days before the trip (same rule as the server).
+const LEAD_DAYS = 3
+const earliestDate = computed(() => {
+  const date = new Date()
+  date.setDate(date.getDate() + LEAD_DAYS)
+  return toDateString(date)
+})
+const tooLateToChange = computed(() =>
+  isApproved() && Boolean(props.trip?.trip_date) && props.trip.trip_date < earliestDate.value,
+)
 
 watch(
   () => props.trip,
@@ -71,7 +82,9 @@ async function submit() {
     } else {
       await api.put(`/trips/${props.trip.id}/edit`, payload)
     }
-    emit('saved', isApproved() ? 'Date Change Request submitted.' : 'Trip updated.')
+    emit('saved', isApproved()
+      ? 'Date Change Request submitted. Your request is pending again until an Admin approves it.'
+      : 'Trip updated.')
   } catch (error) {
     errors.value = validationErrors(error)
     if (!Object.keys(errors.value).length) {
@@ -92,12 +105,34 @@ async function submit() {
   >
     <div class="flex flex-col gap-4">
       <template v-if="isApproved()">
+        <div
+          v-if="tooLateToChange"
+          role="alert"
+          class="rounded-card border-l-4 border-red-500 bg-red-50 p-card text-small text-red-800"
+        >
+          <p class="font-medium">Too late to request a change</p>
+          <p class="mt-1">
+            Date changes must be requested at least {{ LEAD_DAYS }} days before the trip. Please contact the motorpool office.
+          </p>
+        </div>
         <div class="rounded-card border-l-4 border-secondary bg-secondary-50 p-card text-small text-secondary-700">
           <p class="font-medium">Only these fields can be changed</p>
           <p class="mt-1">Travel date and departure time. All other trip details are not editable.</p>
+          <p class="mt-1">
+            The new date must be on or after {{ formatDate(earliestDate) }}. Submitting releases the current vehicle and
+            driver, and your request becomes pending again until an Admin approves the new schedule. If no Admin approves
+            it by the day before the new date, the request expires.
+          </p>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <BaseInput v-model="form.trip_date" label="New travel date" type="date" :error="errors.trip_date" required />
+          <BaseInput
+            v-model="form.trip_date"
+            label="New travel date"
+            type="date"
+            :min="earliestDate"
+            :error="errors.trip_date || errors.new_date"
+            required
+          />
           <BaseInput v-model="form.departure_time" label="New departure time" type="time" :error="errors.departure_time" required />
         </div>
         <div class="rounded-card border border-line bg-surface p-3 text-small">
@@ -126,7 +161,9 @@ async function submit() {
     </div>
     <template #footer>
       <BaseButton variant="outline" @click="emit('close')">Cancel</BaseButton>
-      <BaseButton :loading="saving" @click="submit">{{ isApproved() ? 'Submit Request' : 'Save Changes' }}</BaseButton>
+      <BaseButton :loading="saving" :disabled="tooLateToChange" @click="submit">
+        {{ isApproved() ? 'Submit Request' : 'Save Changes' }}
+      </BaseButton>
     </template>
   </BaseModal>
 </template>

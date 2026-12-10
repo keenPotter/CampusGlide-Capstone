@@ -19,8 +19,12 @@ class User extends Authenticatable
     public const ROLE_FACULTY = 'faculty';
     public const ROLE_STAFF = 'staff';
     public const ROLE_DRIVER = 'driver';
+
+    /** Usernames such as "tony.basatan": lowercase letters and digits joined by single . _ or - */
+    public const USERNAME_PATTERN = '/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/';
+
     protected $fillable = [
-        'email',
+        'username',
         'password',
         'first_name',
         'last_name',

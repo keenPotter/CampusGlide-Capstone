@@ -10,6 +10,12 @@ use Illuminate\Database\Eloquent\Model;
  */
 class RescheduleRequest extends Model
 {
+    /**
+     * A faculty member may ask for a change only when the trip is at least this many days away,
+     * and the requested new date must also be at least this many days away.
+     */
+    public const LEAD_DAYS = 3;
+
     protected $fillable = [
         'trip_id', 'requested_by', 'old_date', 'new_date', 'reason',
         'status', 'handled_by', 'admin_reason', 'handled_at',
@@ -32,6 +38,22 @@ class RescheduleRequest extends Model
             'new_trip_end_date' => 'date:Y-m-d',
             'handled_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The last day an Admin can approve or disapprove this request: the day before
+     * the requested new date. A pending request still undecided after this day expires.
+     */
+    public function decisionDeadline(): ?string
+    {
+        return $this->new_date?->copy()->subDay()->toDateString();
+    }
+
+    public function isPastDecisionDeadline(): bool
+    {
+        $deadline = $this->decisionDeadline();
+
+        return $deadline !== null && now()->toDateString() > $deadline;
     }
 
     public function trip()

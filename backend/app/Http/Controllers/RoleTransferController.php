@@ -37,13 +37,13 @@ class RoleTransferController extends Controller
                 $query->where(function ($searchQuery) use ($pattern) {
                     $searchQuery->where('first_name', 'like', $pattern)
                         ->orWhere('last_name', 'like', $pattern)
-                        ->orWhere('email', 'like', $pattern);
+                        ->orWhere('username', 'like', $pattern);
                 });
             })
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->limit(100)
-            ->get(['id', 'first_name', 'last_name', 'email', 'role']);
+            ->get(['id', 'first_name', 'last_name', 'username', 'role']);
 
         return response()->json([
             'holder_count' => $holders->count(),

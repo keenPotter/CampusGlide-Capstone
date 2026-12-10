@@ -14,7 +14,7 @@ class DriverController extends Controller
     public function index()
     {
         return DriverResource::collection(
-            Driver::orderBy('last_name')->orderBy('first_name')->get()
+            Driver::with('user')->orderByName()->get()
         );
     }
 }

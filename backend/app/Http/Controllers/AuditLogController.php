@@ -15,21 +15,21 @@ class AuditLogController extends Controller
 
         $filters = $request->validate([
             'action' => ['nullable', 'string', 'max:100'],
-            'user_email' => ['nullable', 'string', 'max:255'],
+            'username' => ['nullable', 'string', 'max:255'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'between:1,100'],
         ]);
 
         $query = AuditLog::query()
-            ->with('user:id,first_name,last_name,email');
+            ->with('user:id,first_name,last_name,username');
 
         if (! empty($filters['action'])) {
             $query->where('action', $filters['action']);
         }
 
-        if (! empty($filters['user_email'])) {
+        if (! empty($filters['username'])) {
             $query->whereHas('user', function ($userQuery) use ($filters) {
-                $userQuery->where('email', 'like', '%' . $filters['user_email'] . '%');
+                $userQuery->where('username', 'like', '%' . $filters['username'] . '%');
             });
         }
 

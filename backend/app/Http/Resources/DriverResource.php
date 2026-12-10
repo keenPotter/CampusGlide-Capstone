@@ -18,9 +18,8 @@ class DriverResource extends JsonResource
             'license_expiry_date' => $this->license_expiry_date?->format('Y-m-d'),
             'contact_number' => $this->contact_number,
             'address' => $this->address,
-            'assigned_vehicle_id' => $this->assigned_vehicle_id,
             'is_available' => (bool) $this->is_available,
-            'is_active' => (bool) ($this->is_active ?? true),
+            'is_active' => $this->is_active,
         ];
     }
 }

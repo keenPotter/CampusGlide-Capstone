@@ -23,8 +23,8 @@ class VehicleHistoryTest extends TestCase
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
         $vehicle = $this->createVehicle();
-        $vehicleRequest = VehicleRequest::factory()->create();
-        $driver = Driver::create([
+        $vehicleRequest = VehicleRequest::factory()->create(['destination' => 'North Campus', 'purpose' => 'Equipment delivery']);
+        $driver = $this->makeDriver([
             'first_name' => 'History',
             'last_name' => 'Driver',
             'license_number' => 'VH-HISTORY-DRIVER',

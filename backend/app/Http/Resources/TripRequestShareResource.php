@@ -15,12 +15,12 @@ class TripRequestShareResource extends JsonResource
             'sender' => [
                 'id' => $this->sender->id,
                 'name' => $this->sender->full_name,
-                'email' => $this->sender->email,
+                'username' => $this->sender->username,
             ],
             'recipient' => [
                 'id' => $this->recipient->id,
                 'name' => $this->recipient->full_name,
-                'email' => $this->recipient->email,
+                'username' => $this->recipient->username,
             ],
             'allocation' => new AllocationResource($this->allocation),
         ];

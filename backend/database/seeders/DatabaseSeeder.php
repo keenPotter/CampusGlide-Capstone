@@ -26,8 +26,13 @@ class DatabaseSeeder extends Seeder
         'users',
         'vehicles',
         'drivers',
+        'places',
+        'routes',
+        'route_stops',
         'vehicle_requests',
         'trips',
+        'trip_status_updates',
+        'trip_riders',
         'allocations',
         'reschedule_requests',
         'shares',
@@ -52,9 +57,11 @@ class DatabaseSeeder extends Seeder
                 UserSeeder::class,
                 VehicleSeeder::class,
                 DriverSeeder::class,
+                RouteSeeder::class,
                 VehicleRequestSeeder::class,
                 TripSeeder::class,
                 AllocationSeeder::class,
+                TripStatusUpdateSeeder::class,
                 RescheduleRequestSeeder::class,
                 TripRequestShareSeeder::class,
                 VehicleMaintenanceSeeder::class,
@@ -62,6 +69,7 @@ class DatabaseSeeder extends Seeder
                 FuelUsageRecordSeeder::class,
                 PreventiveMaintenanceChecklistSeeder::class,
                 UatTesterSeeder::class,
+                RideSharingSeeder::class,
             ]);
         });
     }

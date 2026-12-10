@@ -150,7 +150,7 @@ class VehicleHistoryController extends Controller
                 'description' => $this->joinDetails([
                     "Fuel used: {$record->fuel_used}",
                     "Fuel purchased: {$record->fuel_purchased}",
-                    $record->drivers ? "Driver(s): {$record->drivers}" : null,
+                    $record->driver ? "Driver: {$record->driver->full_name}" : null,
                 ]),
                 'actor' => null,
             ],

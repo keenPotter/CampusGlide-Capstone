@@ -140,7 +140,7 @@ class OnSiteVehicleRequestTest extends TestCase
             'status' => 'available',
             'is_active' => true,
         ]);
-        $driver = Driver::create([
+        $driver = $this->makeDriver([
             'first_name' => 'Taylor',
             'last_name' => 'Driver',
             'license_number' => 'ONSITE-LICENSE-001',
@@ -180,12 +180,11 @@ class OnSiteVehicleRequestTest extends TestCase
         ]);
         $this->assertDatabaseHas('vehicles', [
             'id' => $vehicle->id,
-            'status' => 'in_use',
+            'status' => 'available',
         ]);
         $this->assertDatabaseHas('drivers', [
             'id' => $driver->id,
-            'is_available' => false,
-            'assigned_vehicle_id' => $vehicle->id,
+            'is_available' => true,
         ]);
         $this->assertDatabaseHas('audit_logs', [
             'user_id' => $administrator->id,

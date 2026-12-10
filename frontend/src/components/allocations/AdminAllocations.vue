@@ -34,6 +34,8 @@ import VehicleHistoryModal from '@/components/allocations/VehicleHistoryModal.vu
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
 import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
+import TripSharingModal from '@/components/allocations/TripSharingModal.vue'
+import RoutesModal from '@/components/allocations/RoutesModal.vue'
 import { Pencil } from 'lucide-vue-next'
 
 // The allocation page for administrators.
@@ -44,6 +46,7 @@ const auth = useAuthStore()
 const canManageFleet = computed(() => auth.isSuperAdmin)
 
 const {
+  allocations,
   admins,
   approvedRequests,
   loading,
@@ -58,11 +61,8 @@ const {
   summaryRows,
   load,
   addVehicle,
-  addDriver,
   updateVehicle,
-  updateDriver,
   removeVehicles,
-  removeDrivers,
   activeAllocations,
 } = useAllocations()
 
@@ -97,6 +97,41 @@ const sharedRequestRemovalLabel = computed(() => {
   const destination = sharedRequestToRemove.value?.allocation?.trip?.destination
   return destination ? `trip request to ${destination}` : 'this trip request'
 })
+
+// Shared ride window: the allocation while open. Routes window: Admins only.
+const sharingTarget = ref(null)
+const routesOpen = ref(false)
+const sharingRef = ref(null)
+
+// Sharing applies to trips that have not finished yet.
+function canShare(allocation) {
+  return auth.isAdministratorOrStaff && ['scheduled', 'in_progress'].includes(allocation?.status)
+}
+
+function ridersOf(allocation) {
+  return allocation?.trip?.sharing?.riders ?? []
+}
+
+function riderSeats(allocation) {
+  return ridersOf(allocation).reduce((sum, rider) => sum + (Number(rider.number_of_passengers) || 0), 0)
+}
+
+// Removing a rider puts its request back in the approved list, so the page data is reloaded.
+async function onSharingSaved(updated, { keepOpen = false } = {}) {
+  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
+  if (keepOpen) {
+    sharingTarget.value = updated
+    toast.success('Rider removed.')
+  } else {
+    sharingTarget.value = null
+    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
+  }
+  await reload()
+}
+
+function onRoutesChanged() {
+  sharingRef.value?.loadRoutes()
+}
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
@@ -333,7 +368,7 @@ async function onAssigned() {
   const request = assigningRequest.value
   assigningRequest.value = null
   await reload()
-  toast.success(`Request #${request.id} allocated and scheduled.`)
+  toast.success(`Request #${request.id} scheduled.`)
 }
 
 function openPrint(allocation, notice = '') {
@@ -364,33 +399,22 @@ function onRowClick(event, row) {
   if (row.allocation) openView(row)
 }
 
-function onQuickAdded({ kind, item }) {
-  if (kind === 'driver') {
-    addDriver(item)
-    toast.success('Driver added.')
-  } else {
-    addVehicle(item)
-    toast.success('Vehicle added.')
-  }
+// Vehicles only; drivers are managed with their Driver accounts on the Users page.
+function onQuickAdded({ item }) {
+  addVehicle(item)
+  toast.success('Vehicle added.')
   quickAdd.value = ''
 }
 
-function onResourceUpdated({ kind, item }) {
-  if (kind === 'driver') {
-    updateDriver(item)
-    toast.success('Driver updated.')
-  } else {
-    updateVehicle(item)
-    toast.success('Vehicle updated.')
-  }
+function onResourceUpdated({ item }) {
+  updateVehicle(item)
+  toast.success('Vehicle updated.')
   editTarget.value = null
 }
 
-function onResourcesRemoved({ kind, ids }) {
-  const noun = kind === 'driver' ? 'driver' : 'vehicle'
-  if (kind === 'driver') removeDrivers(ids)
-  else removeVehicles(ids)
-  toast.success(`${ids.length} ${noun}${ids.length === 1 ? '' : 's'} removed.`)
+function onResourcesRemoved({ ids }) {
+  removeVehicles(ids)
+  toast.success(`${ids.length} vehicle${ids.length === 1 ? '' : 's'} removed.`)
   removeKind.value = ''
 }
 
@@ -411,6 +435,7 @@ function onResourcesRemoved({ kind, ids }) {
         </p>
       </div>
       <div class="page-actions">
+        <BaseButton v-if="auth.isAdmin" size="sm" variant="outline" @click="routesOpen = true">Routes</BaseButton>
         <RefreshButton :loading="loading" label="Refresh allocations" @click="reload" />
       </div>
     </div>
@@ -595,6 +620,13 @@ function onResourcesRemoved({ kind, ids }) {
       </BaseCard>
 
       <BaseCard title="Drivers" subtitle="Availability today" :padded="false">
+        <!-- Display only: drivers are added, edited and deactivated with their Driver accounts on the Users page. -->
+        <template v-if="canManageFleet" #actions>
+          <RouterLink :to="{ name: 'users.index' }" class="text-small font-medium text-primary hover:underline">
+            Manage in Users
+          </RouterLink>
+        </template>
+
         <EmptyState v-if="!loading && !driverList.length" title="No drivers found" />
         <ul v-else class="max-h-80 divide-y divide-line overflow-y-auto">
           <li v-for="item in driverList" :key="item.id" class="flex items-center gap-3 px-card py-3">
@@ -605,16 +637,6 @@ function onResourcesRemoved({ kind, ids }) {
                 }}{{ item.license_expiry_date ? ` · Lic. exp. ${formatDate(item.license_expiry_date)}` : '' }}
               </p>
             </div>
-            <button
-              v-if="canManageFleet"
-              type="button"
-              class="shrink-0 rounded-card p-1.5 text-ink-muted hover:bg-neutral-100 hover:text-ink"
-              :title="`Edit ${item.name}`"
-              :aria-label="`Edit ${item.name}`"
-              @click="editTarget = { kind: 'driver', item }"
-            >
-              <Pencil class="h-4 w-4" />
-            </button>
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
@@ -753,6 +775,13 @@ function onResourcesRemoved({ kind, ids }) {
                 v-else-if="row.request"
                 :status="requestDisplayStatus(row.request)"
               />
+              <span
+                v-if="row.allocation?.trip?.sharing?.is_shareable"
+                class="rounded-full bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700"
+                :title="`${row.allocation.trip.sharing.route} → ${row.allocation.trip.sharing.farthest_stop}`"
+              >
+                Shared<template v-if="ridersOf(row.allocation).length"> · {{ ridersOf(row.allocation).length }} riding</template>
+              </span>
             </div>
           </div>
 
@@ -786,6 +815,10 @@ function onResourcesRemoved({ kind, ids }) {
           <!-- Number of passengers -->
           <div class="min-w-0 text-small">
             <p class="text-ink">{{ passengerText(row.passengers) }}</p>
+            <p v-if="riderSeats(row.allocation)" class="text-xs text-ink-muted">+{{ riderSeats(row.allocation) }} riding along</p>
+            <p v-if="row.allocation?.trip?.sharing?.is_shareable" class="text-xs text-primary-700">
+              {{ row.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left
+            </p>
           </div>
 
           <!-- Actions -->
@@ -799,6 +832,14 @@ function onResourcesRemoved({ kind, ids }) {
                 @click="openEdit(row.allocation)"
               >
                 Reassign
+              </BaseButton>
+              <BaseButton
+                v-if="canShare(row.allocation)"
+                size="sm"
+                variant="ghost"
+                @click="sharingTarget = row.allocation"
+              >
+                Share
               </BaseButton>
               <BaseButton size="sm" variant="ghost" @click="openView(row)">
                 View
@@ -883,6 +924,20 @@ function onResourcesRemoved({ kind, ids }) {
           <p class="text-ink-muted">Purpose</p>
           <p class="font-medium">{{ viewTarget.allocation.trip?.purpose ?? '—' }}</p>
         </div>
+        <div v-if="viewTarget.allocation.trip?.sharing?.is_shareable" class="sm:col-span-2">
+          <p class="text-ink-muted">Shared ride</p>
+          <p class="font-medium">
+            {{ viewTarget.allocation.trip.sharing.route }} → {{ viewTarget.allocation.trip.sharing.farthest_stop }}
+            · {{ viewTarget.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left going,
+            {{ viewTarget.allocation.trip.sharing.seats_left?.return ?? '—' }} on the return
+          </p>
+          <ul v-if="ridersOf(viewTarget.allocation).length" class="mt-1 list-disc pl-5 text-ink">
+            <li v-for="rider in ridersOf(viewTarget.allocation)" :key="rider.id">
+              #{{ rider.vehicle_request_id }} {{ rider.requester }} — gets off at {{ rider.stop }},
+              {{ rider.leg_label.toLowerCase() }}, {{ passengerText(rider.number_of_passengers) }}
+            </li>
+          </ul>
+        </div>
       </div>
       <template #footer>
         <BaseButton
@@ -937,11 +992,22 @@ function onResourcesRemoved({ kind, ids }) {
     <RemoveResourcesModal
       v-if="canManageFleet"
       :kind="removeKind"
-      :items="removeKind === 'driver' ? driverList : vehicleList"
-      :busy-ids="busyIds[removeKind] ?? new Set()"
+      :items="vehicleList"
+      :busy-ids="busyIds.vehicle"
       @close="removeKind = ''"
       @removed="onResourcesRemoved"
     />
+
+    <TripSharingModal
+      ref="sharingRef"
+      :allocation="sharingTarget"
+      :can-manage-routes="auth.isAdmin"
+      @close="sharingTarget = null"
+      @saved="onSharingSaved"
+      @manage-routes="routesOpen = true"
+    />
+
+    <RoutesModal v-if="auth.isAdmin" :open="routesOpen" @close="routesOpen = false" @changed="onRoutesChanged" />
 
     <PrintableTripRequest
       :allocation="printTarget"

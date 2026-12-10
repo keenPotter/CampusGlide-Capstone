@@ -95,6 +95,7 @@ watch(
     form.trip_end_date,
     form.departure_time,
     form.estimated_return_time,
+    form.number_of_passengers,
   ],
   async () => {
     form.vehicle_id = ''
@@ -123,6 +124,7 @@ async function loadOptions() {
           end_date: form.trip_end_date,
           start_time: form.departure_time,
           end_time: form.estimated_return_time,
+          passengers: Number(form.number_of_passengers) || undefined,
         },
       }),
     )

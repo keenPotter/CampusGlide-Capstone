@@ -16,7 +16,7 @@ class AuditLogTest extends TestCase
     public function test_successful_account_creation_is_logged_and_super_admins_can_filter_logs(): void
     {
         $superAdmin = User::factory()->create([
-            'email' => 'audit.admin@example.test',
+            'username' => 'audit.admin',
             'role' => User::ROLE_SUPER_ADMIN,
         ]);
 
@@ -25,7 +25,7 @@ class AuditLogTest extends TestCase
             ->postJson('/api/register', [
                 'first_name' => 'Audit',
                 'last_name' => 'Subject',
-                'email' => 'audit.subject@example.test',
+                'username' => 'audit.subject',
                 'password' => 'StrongPassword123!',
                 'password_confirmation' => 'StrongPassword123!',
                 'role' => User::ROLE_FACULTY,
@@ -46,7 +46,7 @@ class AuditLogTest extends TestCase
             ->postJson('/api/register', [
                 'first_name' => 'Audit',
                 'last_name' => 'Subject',
-                'email' => 'audit.subject@example.test',
+                'username' => 'audit.subject',
                 'password' => 'StrongPassword123!',
                 'password_confirmation' => 'StrongPassword123!',
                 'role' => User::ROLE_FACULTY,
@@ -56,10 +56,10 @@ class AuditLogTest extends TestCase
         $this->assertDatabaseCount('audit_logs', 1);
 
         $this->actingAs($superAdmin, 'sanctum')
-            ->getJson('/api/audit-logs?action=CREATE_USER&user_email=audit.admin%40example.test&per_page=5')
+            ->getJson('/api/audit-logs?action=CREATE_USER&username=audit.admin&per_page=5')
             ->assertOk()
             ->assertJsonPath('data.0.action', 'CREATE_USER')
-            ->assertJsonPath('data.0.user.email', 'audit.admin@example.test')
+            ->assertJsonPath('data.0.user.username', 'audit.admin')
             ->assertJsonPath('data.0.target_id', (string) $targetId)
             ->assertJsonPath('data.0.ip_address', '203.0.113.15');
     }
@@ -67,13 +67,13 @@ class AuditLogTest extends TestCase
     public function test_successful_login_is_logged_with_the_authenticated_user(): void
     {
         $user = User::factory()->create([
-            'email' => 'login.audit@example.test',
+            'username' => 'login.audit',
             'password' => 'correct-password',
             'role' => User::ROLE_FACULTY,
         ]);
 
         $this->postJson('/api/login', [
-            'email' => $user->email,
+            'username' => $user->username,
             'password' => 'correct-password',
         ], ['X-Client-Session' => '01234567-89ab-cdef'])
             ->assertOk();

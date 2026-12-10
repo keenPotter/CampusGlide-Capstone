@@ -14,7 +14,7 @@ class PostTravelReportSeeder extends Seeder
     {
         $columns = [
             'id', 'vehicle_id', 'trip_id', 'travel_date_from', 'travel_date_to', 'places_of_travel',
-            'defects_observed', 'defects_incurred', 'remarks', 'drivers', 'arrival_at',
+            'defects_observed', 'defects_incurred', 'remarks', 'driver_id', 'arrival_at',
             'created_at', 'updated_at',
         ];
 
@@ -36,7 +36,7 @@ class PostTravelReportSeeder extends Seeder
 
             return array_combine($columns, [
                 $r[0], $r[1], $tripId, SeedDates::date($r[3]), $r[4] === null ? null : SeedDates::date($r[4]),
-                $r[5], $r[6], $r[7], $r[8], $r[9], $arrival, $filed, $filed,
+                $r[5], $r[6], $r[7], $r[8], SeedDates::driverId($r[9]), $arrival, $filed, $filed,
             ]);
         }, $reports);
 

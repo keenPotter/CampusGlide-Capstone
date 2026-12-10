@@ -25,6 +25,12 @@ class AllocationController extends Controller
         'trip.vehicleRequest.requester',
         'trip.vehicle',
         'trip.driver',
+        'trip.latestStatusUpdate',
+        'trip.statusUpdates',
+        'trip.routeStop.route',
+        'trip.routeStop.place',
+        'trip.riders.vehicleRequest.requester',
+        'trip.riders.routeStop.place',
         'allocatedBy',
     ];
 
@@ -66,23 +72,16 @@ class AllocationController extends Controller
             $pattern = '%' . trim($request->query('search')) . '%';
             $query->where(function ($searchQuery) use ($pattern) {
                 $searchQuery
-                    ->whereHas('trip', function ($tripQuery) use ($pattern) {
-                        $tripQuery->where('destination', 'like', $pattern)
-                            ->orWhere('purpose', 'like', $pattern);
-                    })
+                    ->whereHas('trip', fn ($tripQuery) => $tripQuery->matchingDestinationOrPurpose($pattern))
                     ->orWhereHas('trip.vehicle', function ($vehicleQuery) use ($pattern) {
                         $vehicleQuery->where('vehicle_model', 'like', $pattern)
                             ->orWhere('plate_number', 'like', $pattern);
                     })
-                    ->orWhereHas('trip.driver', function ($driverQuery) use ($pattern) {
-                        $driverQuery->where('first_name', 'like', $pattern)
-                            ->orWhere('last_name', 'like', $pattern)
-                            ->orWhere('contact_number', 'like', $pattern);
-                    })
+                    ->orWhereHas('trip.driver', fn ($driverQuery) => $driverQuery->matching($pattern))
                     ->orWhereHas('trip.vehicleRequest.requester', function ($requesterQuery) use ($pattern) {
                         $requesterQuery->where('first_name', 'like', $pattern)
                             ->orWhere('last_name', 'like', $pattern)
-                            ->orWhere('email', 'like', $pattern);
+                            ->orWhere('username', 'like', $pattern);
                     })
                     ->orWhereHas('trip.vehicleRequest', function ($vehicleRequestQuery) use ($pattern) {
                         $vehicleRequestQuery->where('requester_name', 'like', $pattern)
@@ -128,7 +127,9 @@ class AllocationController extends Controller
      *
      * Query params (all optional):
      *   ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD  the dates to check (default: today)
+     *   ?start_time=HH:MM&end_time=HH:MM            the trip's times; only trips overlapping them block
      *   ?ignore_trip_id=5                           the trip being reassigned, so it does not block itself
+     *   ?passengers=12                              vehicles with fewer seats are marked unavailable
      *
      * The conflict check still runs again on save, in case someone else booked in the meantime.
      */
@@ -152,37 +153,50 @@ class AllocationController extends Controller
             'start_time' => ['nullable', 'date_format:H:i'],
             'end_time' => $endTimeRules,
             'ignore_trip_id' => ['nullable', 'integer'],
+            'passengers' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $ignore = $request->filled('ignore_trip_id') ? (int) $request->query('ignore_trip_id') : null;
+        $passengers = $request->filled('passengers') ? (int) $request->query('passengers') : null;
 
-        $availability = $this->allocations->availability($start, $end, $ignore);
+        $availability = $this->allocations->availability(
+            $start,
+            $end,
+            $ignore,
+            $request->query('start_time'),
+            $request->query('end_time')
+        );
         $unavailable = $availability['unavailable'];
-        $driversOnTrips = Trip::whereIn('trip_status', AllocationService::ACTIVE)->pluck('driver_id');
 
         $vehicles = Vehicle::where('is_active', true)
-            ->whereIn('status', ['available', 'in_use'])
+            ->where('status', 'available')
             ->orderBy('plate_number')
             ->get()
-            ->map(fn (Vehicle $v) => AllocationService::vehicleOption(
-                $v,
-                $unavailable['vehicles'][$v->id] ?? null,
-                $availability['scheduled_trips']['vehicles'][$v->id] ?? []
-            ))
+            ->map(function (Vehicle $v) use ($unavailable, $availability, $passengers) {
+                $reason = $unavailable['vehicles'][$v->id] ?? null;
+
+                if (! $reason && $passengers && $v->capacity && $passengers > (int) $v->capacity) {
+                    $reason = "Seats {$v->capacity}, request has {$passengers} passengers";
+                }
+
+                return AllocationService::vehicleOption(
+                    $v,
+                    $reason,
+                    $availability['scheduled_trips']['vehicles'][$v->id] ?? []
+                );
+            })
             ->values();
 
-        $drivers = Driver::where('is_active', true)
-            ->whereDoesntHave('user', fn ($query) =>
-                $query->where('role', User::ROLE_DRIVER)->where('is_active', false)
-            )
-            ->orderBy('last_name')
-            ->orderBy('first_name')
+        // Drivers with an active Driver account.
+        $drivers = Driver::active()
+            ->with('user')
+            ->orderByName()
             ->get()
-            ->map(function (Driver $d) use ($unavailable, $availability, $driversOnTrips, $end) {
+            ->map(function (Driver $d) use ($unavailable, $availability, $end) {
                 $reason = $unavailable['drivers'][$d->id] ?? null;
 
-                // Marked unavailable by hand (not because of a trip).
-                if (! $reason && ! $d->is_available && ! $driversOnTrips->contains($d->id)) {
+                // Marked unavailable by hand (for example on leave); trips do not set this flag.
+                if (! $reason && ! $d->is_available) {
                     $reason = 'Marked unavailable';
                 }
 
@@ -285,9 +299,6 @@ class AllocationController extends Controller
         }
 
         DB::transaction(function () use ($request, $allocation, $trip, $vehicle, $driver, $vehicleChanged, $driverChanged, $newStatus, $dateChanged, $newDate, $wasActive) {
-            $oldVehicleId = (int) $trip->vehicle_id;
-            $oldDriverId = (int) $trip->driver_id;
-
             if ($wasActive && ($vehicleChanged || $driverChanged || $dateChanged)) {
                 $this->allocations->assertAssignable(
                     $trip->vehicleRequest,
@@ -296,19 +307,6 @@ class AllocationController extends Controller
                     $trip,
                     $dateChanged ? $newDate : null
                 );
-            }
-
-            if ($vehicleChanged) {
-                Vehicle::where('id', $vehicle->id)->update(['status' => 'in_use']);
-            }
-
-            if ($driverChanged) {
-                Driver::where('id', $driver->id)->update([
-                    'is_available' => false,
-                    'assigned_vehicle_id' => $vehicle->id,
-                ]);
-            } elseif ($vehicleChanged) {
-                Driver::where('id', $driver->id)->update(['assigned_vehicle_id' => $vehicle->id]);
             }
 
             Trip::where('id', $trip->id)->update([
@@ -320,10 +318,6 @@ class AllocationController extends Controller
             $allocation->update([
                 'notes' => $request->input('notes', $allocation->notes),
             ]);
-
-            if ($wasActive && ($vehicleChanged || $driverChanged)) {
-                $this->allocations->releaseVehicleAndDriverIfUnused($oldVehicleId, $oldDriverId);
-            }
 
             // The new date: move the trip and its request, and keep a record with the reason.
             if ($dateChanged) {
@@ -343,11 +337,7 @@ class AllocationController extends Controller
                     'handled_at' => now(),
                 ]);
             }
-
-            // A finished trip frees its vehicle and driver when no other active trip uses them.
-            if ($newStatus === 'completed') {
-                $this->allocations->releaseVehicleAndDriverIfUnused((int) $vehicle->id, (int) $driver->id);
-            }
+            // Vehicle and driver availability is read from active trips, so nothing else is updated.
         });
 
         return new AllocationResource($allocation->fresh(self::WITH));

@@ -42,7 +42,8 @@ const transferLoading = ref(false)
 const saving = ref(false)
 const showCreate = ref(false)
 const createErrors = ref({})
-const createForm = reactive({ first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', driver_id: '', password: '', password_confirmation: '' })
+const emptyCreateForm = () => ({ first_name: '', last_name: '', username: '', position: '', phone_number: '', role: '', license_number: '', license_expiry_date: '', address: '', password: '', password_confirmation: '' })
+const createForm = reactive(emptyCreateForm())
 const createRoleOptions = [
   { value: 'staff', label: 'Staff' },
   { value: 'driver', label: 'Driver' },
@@ -60,7 +61,7 @@ const canTransferRole = computed(() => hasOutgoingHolder.value
 const transferCandidates = computed(() => transferOptions.value?.candidates ?? [])
 const transferCandidateOptions = computed(() => transferCandidates.value.map((user) => ({
   value: String(user.id),
-  label: `${fullName(user)} · ${user.email} (${ROLE_LABELS[user.role] ?? user.role})`,
+  label: `${fullName(user)} · ${user.username} (${ROLE_LABELS[user.role] ?? user.role})`,
 })))
 const editRoleOptions = computed(() => editForm.value?.role === 'administrator'
   ? [{ value: 'administrator', label: 'Admin' }]
@@ -69,9 +70,6 @@ const outgoingActionOptions = [
   { value: 'staff', label: 'Downgrade to Staff' },
   { value: 'inactive', label: 'Set Account to Inactive' },
 ]
-const driverOptions = computed(() => drivers.value
-  .filter((driver) => driver.is_active)
-  .map((driver) => ({ value: String(driver.id), label: `${driver.name} · ${driver.license_number}` })))
 const deletionOptions = [{ value: 'pending', label: 'Pending deactivation' }]
 
 async function loadUsers() {
@@ -179,7 +177,7 @@ watch(transferSearch, (_, __, onCleanup) => {
 })
 
 function openCreate() {
-  Object.assign(createForm, { first_name: '', last_name: '', email: '', position: '', phone_number: '', role: '', driver_id: '', password: '', password_confirmation: '' })
+  Object.assign(createForm, emptyCreateForm())
   createErrors.value = {}
   showCreate.value = true
 }
@@ -187,13 +185,17 @@ async function createUser() {
   saving.value = true
   createErrors.value = {}
   try {
-    await api.post('/register', {
-      ...createForm,
-      driver_id: createForm.role === 'driver' ? createForm.driver_id : null,
-    })
+    const payload = { ...createForm, username: createForm.username.trim().toLowerCase() }
+    // Driver accounts create their driver profile from the license fields.
+    if (payload.role !== 'driver') {
+      delete payload.license_number
+      delete payload.license_expiry_date
+      delete payload.address
+    }
+    await api.post('/register', payload)
     showCreate.value = false
     toast.success('User created successfully.')
-    await loadUsers()
+    await Promise.all([loadUsers(), loadDrivers()])
   } catch (error) {
     createErrors.value = validationErrors(error)
     if (!Object.keys(createErrors.value).length) toast.error(errorMessage(error, 'Unable to create the user.'))
@@ -201,7 +203,20 @@ async function createUser() {
 }
 function startEdit(user) {
   editing.value = user.id
-  editForm.value = { first_name: user.first_name, last_name: user.last_name, email: user.email, position: user.position ?? '', phone_number: user.phone_number ?? '', role: user.role, driver_id: user.driver_id ? String(user.driver_id) : '', password: '' }
+  const profile = drivers.value.find((driver) => driver.id === user.driver_id)
+  editForm.value = {
+    first_name: user.first_name,
+    last_name: user.last_name,
+    username: user.username,
+    position: user.position ?? '',
+    phone_number: user.phone_number ?? profile?.contact_number ?? '',
+    role: user.role,
+    driver_id: user.driver_id ?? null,
+    license_number: profile?.license_number ?? '',
+    license_expiry_date: profile?.license_expiry_date ?? '',
+    address: profile?.address ?? '',
+    password: '',
+  }
   editErrors.value = {}
 }
 function cancelEdit() { editing.value = null; editForm.value = null; editErrors.value = {} }
@@ -212,12 +227,18 @@ async function saveEdit() {
   saving.value = true
   editErrors.value = {}
   try {
-    const payload = { ...editForm.value }
+    const payload = { ...editForm.value, username: editForm.value.username.trim().toLowerCase() }
     if (!payload.password) delete payload.password
-    if (payload.role !== 'driver') payload.driver_id = null
+    if (payload.role !== 'driver') {
+      payload.driver_id = null
+      delete payload.license_number
+      delete payload.license_expiry_date
+      delete payload.address
+    }
     const response = await api.put(`/users/${user.id}`, payload)
     const updated = response.data?.data ?? response.data
     users.value = users.value.map((item) => item.id === user.id ? updated : item)
+    if (payload.role === 'driver') await loadDrivers()
     cancelEdit()
     toast.success('User account updated.')
   } catch (error) {
@@ -314,7 +335,7 @@ onMounted(() => {
                 <span v-if="user.deletion_requested_at" class="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">Pending deactivation</span>
                 <span v-else-if="!user.is_active" class="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-semibold text-neutral-600">Inactive</span>
               </div>
-              <p class="mt-1 break-all text-small text-ink-muted">{{ user.email }}</p>
+              <p class="mt-1 break-all text-small text-ink-muted">@{{ user.username }}</p>
               <p v-if="user.position || user.phone_number" class="mt-1 text-small text-ink-muted">{{ [user.position, user.phone_number].filter(Boolean).join(' · ') }}</p>
               <p v-if="user.deletion_requested_at" class="mt-2 text-small text-red-700">Requested {{ formatDateTime(user.deletion_requested_at) }}. Deactivation processing after {{ formatDateTime(user.deletion_due_at) }}. Historical requests, allocations, and trips will be retained.</p>
             </div>
@@ -364,7 +385,14 @@ onMounted(() => {
           required
         />
         <div class="sm:col-span-2">
-          <BaseInput v-model="editForm.email" label="Email" type="email" :error="editErrors.email" required />
+          <BaseInput
+            v-model="editForm.username"
+            label="Username"
+            placeholder="e.g. tony.basatan"
+            hint="Lowercase letters and numbers, separated by dots, hyphens, or underscores."
+            :error="editErrors.username"
+            required
+          />
         </div>
         <BaseSelect
           v-model="editForm.role"
@@ -377,18 +405,41 @@ onMounted(() => {
         <p v-if="editingUser.role === 'administrator'" class="text-xs text-ink-muted sm:col-span-2">
           Admin role changes must use the Transfer Admin workflow.
         </p>
-        <div v-if="editForm.role === 'driver'" class="sm:col-span-2">
-          <BaseSelect
-            v-model="editForm.driver_id"
-            label="Driver profile"
-            :options="driverOptions"
-            :error="editErrors.driver_id"
-            placeholder="Select a driver profile"
-            required
+        <template v-if="editForm.role === 'driver'">
+          <BaseInput
+            v-model="editForm.license_number"
+            label="License number"
+            :error="editErrors.license_number"
+            :required="!editForm.driver_id"
           />
-        </div>
+          <BaseInput
+            v-model="editForm.license_expiry_date"
+            label="License expiry date"
+            type="date"
+            :error="editErrors.license_expiry_date"
+            :required="!editForm.driver_id"
+          />
+          <div class="sm:col-span-2">
+            <BaseInput v-model="editForm.address" label="Address (optional)" :error="editErrors.address" />
+          </div>
+        </template>
         <BaseInput v-model="editForm.position" label="Position / designation" :error="editErrors.position" />
         <BaseInput
+          v-if="editForm.role === 'driver'"
+          v-model="editForm.phone_number"
+          label="Mobile number"
+          type="tel"
+          input-mode="numeric"
+          input-filter="digits"
+          pattern="09[0-9]{9}"
+          title="Enter an 11-digit mobile number starting with 09."
+          placeholder="09XXXXXXXXX"
+          max-length="11"
+          :error="editErrors.phone_number"
+          required
+        />
+        <BaseInput
+          v-else
           v-model="editForm.phone_number"
           label="Phone number"
           type="tel"
@@ -430,7 +481,7 @@ onMounted(() => {
           <ul class="mt-2 space-y-2">
             <li v-for="holder in transferOptions.current_holders" :key="holder.id">
               <p>{{ fullName(holder) }}</p>
-              <p class="break-all text-small text-ink-muted">{{ holder.email }}</p>
+              <p class="break-all text-small text-ink-muted">@{{ holder.username }}</p>
             </li>
           </ul>
         </div>
@@ -445,7 +496,7 @@ onMounted(() => {
           v-model="transferSearch"
           label="Find an active account"
           type="search"
-          placeholder="Search name or email..."
+          placeholder="Search name or username..."
         />
         <BaseSelect
           v-model="transferTargetId"
@@ -514,9 +565,35 @@ onMounted(() => {
           :error="createErrors.last_name"
           required
         />
-        <div class="sm:col-span-2"><BaseInput v-model="createForm.email" label="Email" type="email" :error="createErrors.email" required /></div>
+        <div class="sm:col-span-2">
+          <BaseInput
+            v-model="createForm.username"
+            label="Username"
+            placeholder="e.g. tony.basatan"
+            hint="Lowercase letters and numbers, separated by dots, hyphens, or underscores."
+            autocomplete="off"
+            :error="createErrors.username"
+            required
+          />
+        </div>
+        <BaseSelect v-model="createForm.role" label="Role" :options="createRoleOptions" :error="createErrors.role" required />
         <BaseInput v-model="createForm.position" label="Position / designation" :error="createErrors.position" />
         <BaseInput
+          v-if="createForm.role === 'driver'"
+          v-model="createForm.phone_number"
+          label="Mobile number"
+          type="tel"
+          input-mode="numeric"
+          input-filter="digits"
+          pattern="09[0-9]{9}"
+          title="Enter an 11-digit mobile number starting with 09."
+          placeholder="09XXXXXXXXX"
+          max-length="11"
+          :error="createErrors.phone_number"
+          required
+        />
+        <BaseInput
+          v-else
           v-model="createForm.phone_number"
           label="Phone number"
           type="tel"
@@ -527,17 +604,20 @@ onMounted(() => {
           max-length="20"
           :error="createErrors.phone_number"
         />
-        <BaseSelect v-model="createForm.role" label="Role" :options="createRoleOptions" :error="createErrors.role" required />
-        <div v-if="createForm.role === 'driver'" class="sm:col-span-2">
-          <BaseSelect
-            v-model="createForm.driver_id"
-            label="Driver profile"
-            :options="driverOptions"
-            :error="createErrors.driver_id"
-            placeholder="Select a driver profile"
+        <!-- A Driver account creates the driver profile shown on the Allocations page. -->
+        <template v-if="createForm.role === 'driver'">
+          <BaseInput v-model="createForm.license_number" label="License number" :error="createErrors.license_number" required />
+          <BaseInput
+            v-model="createForm.license_expiry_date"
+            label="License expiry date"
+            type="date"
+            :error="createErrors.license_expiry_date"
             required
           />
-        </div>
+          <div class="sm:col-span-2">
+            <BaseInput v-model="createForm.address" label="Address (optional)" :error="createErrors.address" />
+          </div>
+        </template>
         <div class="grid gap-4 sm:col-span-2 sm:grid-cols-2">
           <BaseInput v-model="createForm.password" label="Password" type="password" :error="createErrors.password" required />
           <BaseInput v-model="createForm.password_confirmation" label="Confirm password" type="password" :error="createErrors.password_confirmation" required />
@@ -555,7 +635,7 @@ onMounted(() => {
           <p>You are about to deactivate this account.</p>
           <div class="rounded-card border border-line bg-neutral-50 p-3">
             <p><strong>User:</strong> {{ fullName(confirmDeleteUser) }}</p>
-            <p class="mt-1 break-all"><strong>Email:</strong> {{ confirmDeleteUser.email }}</p>
+            <p class="mt-1 break-all"><strong>Username:</strong> {{ confirmDeleteUser.username }}</p>
           </div>
           <div>
             <p class="font-semibold">What will happen?</p>

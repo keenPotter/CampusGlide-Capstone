@@ -65,7 +65,12 @@ export function findConflicts(allocations) {
  * @param {string} today "YYYY-MM-DD"
  */
 export function resourceState(kind, id, activeAllocations, today) {
-  const own = activeAllocations.filter((allocation) => allocation[kind]?.id === id)
+  // A trip whose driver reported "Back on campus" does not hold the vehicle or driver
+  // until its planned pickup.
+  const own = activeAllocations.filter(
+    (allocation) =>
+      allocation[kind]?.id === id && allocation.trip?.driver_status?.status !== 'back_on_campus',
+  )
 
   if (own.some((allocation) => allocation.status === 'in_progress')) return 'red'
 

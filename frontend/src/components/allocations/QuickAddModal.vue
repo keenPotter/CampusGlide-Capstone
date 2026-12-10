@@ -5,25 +5,16 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 
-// Adds a new driver or vehicle from the allocation window.
-// Open when `kind` is 'driver' or 'vehicle'. Sends `created` with the new dropdown item.
+// Adds a new vehicle from the allocation page (Super Admin).
+// Drivers are added with their Driver account on the Users page.
+// Open when `kind` is 'vehicle'. Sends `created` with the new dropdown item.
 const props = defineProps({
   kind: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'created'])
 
-function emptyForm() {
-  return {
-    name: '',
-    contact_number: '',
-    license_number: '',
-    license_expiry_date: '',
-    plate_number: '',
-    vehicle_model: '',
-    capacity: '',
-  }
-}
+const emptyForm = () => ({ plate_number: '', vehicle_model: '', capacity: '' })
 
 const form = reactive(emptyForm())
 const errors = ref({})
@@ -44,39 +35,20 @@ async function save() {
   errors.value = {}
   formError.value = ''
 
-  const isDriver = props.kind === 'driver'
-  const body = isDriver
-    ? {
-        name: form.name.trim(),
-        contact_number: form.contact_number.trim(),
-        license_number: form.license_number.trim(),
-        license_expiry_date: form.license_expiry_date,
-      }
-    : {
-        plate_number: form.plate_number.trim(),
-        vehicle_model: form.vehicle_model.trim(),
-        capacity: Number(form.capacity),
-      }
-
-  if (isDriver && !/^09\d{9}$/.test(form.contact_number.trim())) {
-    errors.value = {
-      contact_number: 'Enter a valid 11-digit Philippine mobile number starting with 09.',
-    }
+  const capacity = Number(form.capacity)
+  if (!String(form.capacity).trim() || !Number.isInteger(capacity) || capacity < 1 || capacity > 100) {
+    errors.value = { capacity: 'Enter a whole number between 1 and 100.' }
     return
-  }
-
-  if (!isDriver) {
-    const capacity = Number(form.capacity)
-    if (!String(form.capacity).trim() || !Number.isInteger(capacity) || capacity < 1 || capacity > 100) {
-      errors.value = { capacity: 'Enter a whole number between 1 and 100.' }
-      return
-    }
   }
 
   saving.value = true
   try {
-    const response = await api.post(isDriver ? '/allocation-drivers' : '/allocation-vehicles', body)
-    emit('created', { kind: props.kind, item: unwrap(response) })
+    const response = await api.post('/allocation-vehicles', {
+      plate_number: form.plate_number.trim(),
+      vehicle_model: form.vehicle_model.trim(),
+      capacity,
+    })
+    emit('created', { kind: 'vehicle', item: unwrap(response) })
   } catch (error) {
     errors.value = validationErrors(error)
     if (!Object.keys(errors.value).length) {
@@ -89,50 +61,8 @@ async function save() {
 </script>
 
 <template>
-  <BaseModal
-    :open="Boolean(kind)"
-    :title="kind === 'driver' ? 'Add new driver' : 'Add new vehicle'"
-    @close="emit('close')"
-  >
-    <div v-if="kind === 'driver'" class="flex flex-col gap-4">
-      <BaseInput
-        v-model="form.name"
-        label="Full name"
-        input-filter="name"
-        pattern="[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*"
-        title="Use letters, spaces, apostrophes, periods, or hyphens."
-        :error="errors.name"
-        required
-      />
-      <BaseInput
-        v-model="form.contact_number"
-        label="Contact number"
-        type="tel"
-        input-mode="numeric"
-        input-filter="digits"
-        pattern="09[0-9]{9}"
-        title="Enter an 11-digit mobile number starting with 09."
-        placeholder="09XXXXXXXXX"
-        max-length="11"
-        :error="errors.contact_number"
-        required
-      />
-      <BaseInput
-        v-model="form.license_number"
-        label="License number"
-        :error="errors.license_number"
-        required
-      />
-      <BaseInput
-        v-model="form.license_expiry_date"
-        label="License expiry date"
-        type="date"
-        :error="errors.license_expiry_date"
-        required
-      />
-    </div>
-
-    <div v-else class="flex flex-col gap-4">
+  <BaseModal :open="Boolean(kind)" title="Add new vehicle" @close="emit('close')">
+    <div class="flex flex-col gap-4">
       <BaseInput
         v-model="form.plate_number"
         label="Plate number"

@@ -102,8 +102,8 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Artisan::command('users:promote-super-admin {email}', function (string $email) {
-    $result = \Illuminate\Support\Facades\DB::transaction(function () use ($email) {
+Artisan::command('users:promote-super-admin {username}', function (string $username) {
+    $result = \Illuminate\Support\Facades\DB::transaction(function () use ($username) {
         $holders = \App\Models\User::query()
             ->whereIn('role', [
                 \App\Models\User::ROLE_SUPER_ADMIN,
@@ -119,7 +119,7 @@ Artisan::command('users:promote-super-admin {email}', function (string $email) {
         }
 
         $user = \App\Models\User::query()
-            ->where('email', $email)
+            ->where('username', $username)
             ->where('role', \App\Models\User::ROLE_ADMINISTRATOR)
             ->where('is_active', true)
             ->lockForUpdate()
@@ -149,17 +149,17 @@ Artisan::command('users:promote-super-admin {email}', function (string $email) {
     }
 
     if ($result === false) {
-        $this->error('An active Admin account with that email was not found.');
+        $this->error('An active Admin account with that username was not found.');
 
         return \Symfony\Component\Console\Command\Command::FAILURE;
     }
 
     \Illuminate\Support\Facades\Log::notice('Super Admin bootstrap completed through Artisan.', [
         'user_id' => $result->id,
-        'email' => $result->email,
+        'username' => $result->username,
     ]);
 
-    $this->info("{$result->email} is now a Super Admin. This bootstrap action was written to Audit Logs.");
+    $this->info("{$result->username} is now a Super Admin. This bootstrap action was written to Audit Logs.");
 
     return \Symfony\Component\Console\Command\Command::SUCCESS;
 })->purpose('Bootstrap a Super Admin from an active Admin account');
@@ -173,7 +173,7 @@ Artisan::command('users:process-deletions', function () {
     foreach ($users as $user) {
         if (in_array($user->role, [\App\Models\User::ROLE_ADMINISTRATOR, \App\Models\User::ROLE_SUPER_ADMIN], true)) continue;
         $user->tokens()->delete();
-        $user->email = 'deleted-user-' . $user->id . '@deleted.invalid';
+        $user->username = 'deleted-user-' . $user->id;
         $user->first_name = 'Deleted';
         $user->last_name = 'User';
         $user->position = null;
