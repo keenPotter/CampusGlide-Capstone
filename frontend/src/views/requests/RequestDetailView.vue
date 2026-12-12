@@ -165,22 +165,6 @@ function onRequestUpdated() {
       <p class="mt-1">Reason: {{ request.edit_reason }}</p>
     </div>
 
-    <!-- The request rides along on another request's shared trip instead of having its own vehicle. -->
-    <div
-      v-if="request.shared_ride"
-      class="rounded-card border-l-4 border-primary bg-primary-50 p-card text-small text-primary-800"
-    >
-      <p class="font-medium">Shared ride (trip #{{ request.shared_ride.trip_id }})</p>
-      <p class="mt-1">
-        Gets off at {{ request.shared_ride.stop ?? '—' }} · {{ request.shared_ride.leg_label }} ·
-        {{ formatDate(request.shared_ride.trip_date) }}, leaves {{ formatTime(request.shared_ride.departure_time) }}
-      </p>
-      <p class="mt-1">
-        {{ request.shared_ride.vehicle ?? '—' }} · Driver: {{ request.shared_ride.driver ?? '—' }}
-        <template v-if="request.shared_ride.driver_contact"> ({{ request.shared_ride.driver_contact }})</template>
-      </p>
-    </div>
-
     <BaseCard title="Request for use of vehicle" :padded="false">
       <dl class="divide-y divide-line">
         <div

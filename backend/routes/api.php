@@ -13,14 +13,13 @@ use App\Http\Controllers\PostTravelReportController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistPrintController;
 use App\Http\Controllers\RescheduleRequestController;
+use App\Http\Controllers\ResourceUnavailabilityController;
 use App\Http\Controllers\RoleTransferController;
-use App\Http\Controllers\RouteController;
 use App\Http\Controllers\SystemBackupController;
 use App\Http\Controllers\TripController;
 use App\Http\Controllers\TripReportController;
 use App\Http\Controllers\TripReportShareController;
 use App\Http\Controllers\TripRequestShareController;
-use App\Http\Controllers\TripSharingController;
 use App\Http\Controllers\TripStatusUpdateController;
 use App\Http\Controllers\TripViewController;
 use App\Http\Controllers\UserController;
@@ -140,6 +139,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Request approval and date-change decisions are reserved for Admin roles.
     Route::middleware('role:super_admin,administrator')->group(function () {
+        Route::get('/resource-unavailabilities', [ResourceUnavailabilityController::class, 'index']);
+        Route::post('/resource-unavailabilities', [ResourceUnavailabilityController::class, 'store'])
+            ->middleware('audit:CREATE_RESOURCE_UNAVAILABILITY,resource_unavailabilities');
+        Route::delete('/resource-unavailabilities/{resourceUnavailability}', [ResourceUnavailabilityController::class, 'destroy'])
+            ->whereNumber('resourceUnavailability')
+            ->middleware('audit:REMOVE_RESOURCE_UNAVAILABILITY,resource_unavailabilities');
+
         Route::post('/vehicle-requests/on-site', [VehicleRequestController::class, 'storeOnSite'])
             ->middleware('audit:CREATE_ON_SITE_BOOKING,vehicle_requests');
         Route::patch('/vehicle-requests/{vehicleRequest}/status', [VehicleRequestController::class, 'updateStatus'])
@@ -163,38 +169,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ---------- Allocation actions for motorpool roles ----------
-    // ---------- Shared rides ----------
-    // Admins and staff decide whether a trip is shared (after asking the requester) and add riders.
     Route::middleware('role:super_admin,administrator,staff')->group(function () {
-        Route::get('/routes', [RouteController::class, 'index']);
-        Route::get('/vehicle-requests/{vehicleRequest}/shared-rides', [TripSharingController::class, 'options'])
-            ->whereNumber('vehicleRequest');
-        Route::patch('/trips/{trip}/sharing', [TripSharingController::class, 'update'])
-            ->whereNumber('trip')
-            ->middleware('audit:UPDATE_TRIP_SHARING,allocations');
-        Route::post('/trips/{trip}/riders', [TripSharingController::class, 'storeRider'])
-            ->whereNumber('trip')
-            ->middleware('audit:ADD_TRIP_RIDER,allocations');
-        Route::delete('/trips/{trip}/riders/{rider}', [TripSharingController::class, 'destroyRider'])
-            ->whereNumber('trip')
-            ->whereNumber('rider')
-            ->middleware('audit:REMOVE_TRIP_RIDER,allocations');
-    });
-
-    // Predefined routes are managed by Admins.
-    Route::middleware('role:super_admin,administrator')->group(function () {
-        Route::post('/routes', [RouteController::class, 'store'])
-            ->middleware('audit:CREATE_ROUTE,routes');
-        Route::put('/routes/{route}', [RouteController::class, 'update'])
-            ->whereNumber('route')
-            ->middleware('audit:UPDATE_ROUTE,routes');
-        Route::delete('/routes/{route}', [RouteController::class, 'destroy'])
-            ->whereNumber('route')
-            ->middleware('audit:DELETE_ROUTE,routes');
-    });
-
-    Route::middleware('role:super_admin,administrator,staff')->group(function () {
-        Route::get('/vehicle-requests/approved', [VehicleRequestController::class, 'approved']);
         Route::post('/allocations', [AllocationController::class, 'store'])
             ->middleware('audit:CREATE_ALLOCATION,allocations');
         Route::put('/allocations/{allocation}', [AllocationController::class, 'update'])

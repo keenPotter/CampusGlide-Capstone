@@ -1,7 +1,12 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import api, { errorMessage, unwrap, validationErrors } from '@/lib/api'
-import { availabilityOptions, conflictOf } from '@/lib/allocations'
+import {
+  availabilityOptions,
+  conflictOf,
+  seatingCapacityWarning,
+  vehicleAvailabilityOptions,
+} from '@/lib/allocations'
 import { todayIso, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import { useNotificationStore } from '@/stores/notifications'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -33,8 +38,35 @@ const driverItems = ref([])
 const conflicts = ref([])
 let optionsSequence = 0
 
-const vehicleOptions = computed(() => availabilityOptions(vehicleItems.value))
-const driverOptions = computed(() => availabilityOptions(driverItems.value))
+const vehicleOptions = computed(() =>
+  vehicleAvailabilityOptions(vehicleItems.value, form.number_of_passengers),
+)
+const selectedVehicle = computed(() =>
+  vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id)),
+)
+const driverOptions = computed(() => availabilityOptions(driverItems.value, selectedVehicle.value))
+const capacityWarning = computed(() => {
+  const vehicle = vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id))
+  return seatingCapacityWarning(
+    form.number_of_passengers,
+    vehicle?.capacity,
+    vehicle?.shared_trip?.remaining_seats,
+  )
+})
+
+watch(
+  () => form.vehicle_id,
+  (id) => {
+    const vehicle = vehicleItems.value.find((item) => String(item.id) === String(id))
+    if (vehicle?.shared_trip) {
+      form.driver_id = String(vehicle.shared_trip.driver_id)
+      return
+    }
+
+    const currentDriver = driverItems.value.find((item) => String(item.id) === String(form.driver_id))
+    if (currentDriver?.shared_trip) form.driver_id = ''
+  },
+)
 const scheduleReady = computed(() =>
   Boolean(
     form.trip_date
@@ -95,6 +127,8 @@ watch(
     form.trip_end_date,
     form.departure_time,
     form.estimated_return_time,
+    form.destination,
+    form.trip_type,
     form.number_of_passengers,
   ],
   async () => {
@@ -124,7 +158,9 @@ async function loadOptions() {
           end_date: form.trip_end_date,
           start_time: form.departure_time,
           end_time: form.estimated_return_time,
-          passengers: Number(form.number_of_passengers) || undefined,
+          trip_type: form.trip_type,
+          destination: form.destination,
+          passengers: form.number_of_passengers,
         },
       }),
     )
@@ -380,6 +416,13 @@ function closeConflict() {
             :error="errors.vehicle_id"
             allow-empty
           />
+          <p
+            v-if="capacityWarning"
+            role="status"
+            class="rounded-card border-l-4 border-amber-400 bg-amber-50 p-3 text-small text-amber-900 sm:col-span-2"
+          >
+            {{ capacityWarning }}
+          </p>
           <BaseSelect
             v-model="form.driver_id"
             label="Available Driver"

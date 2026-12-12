@@ -17,50 +17,7 @@ class TripResource extends JsonResource
     public const WITH_STATUS = [
         'allocation', 'driver', 'vehicle', 'vehicleRequest.requester', 'cancelledBy',
         'latestStatusUpdate', 'statusUpdates.updatedBy',
-        ...self::WITH_SHARING_FOR_TRIP,
     ];
-
-    /** Relations to load for the sharing fields, from a trip. */
-    public const WITH_SHARING_FOR_TRIP = [
-        'routeStop.route', 'routeStop.place', 'riders.vehicleRequest.requester', 'riders.routeStop.place',
-    ];
-
-    /**
-     * Sharing fields: whether the trip is shareable, its route and farthest stop, seats left on each leg
-     * and the requests riding along. Filled only when the sharing relations are loaded.
-     */
-    public static function sharing($trip): array
-    {
-        if (! $trip->relationLoaded('riders')) {
-            return [];
-        }
-
-        $stop = $trip->routeStop;
-
-        return [
-            'sharing' => [
-                'is_shareable' => (bool) $trip->is_shareable,
-                'route_id' => $stop?->route_id,
-                'route' => $stop?->route?->name,
-                'route_stop_id' => $stop?->id,
-                'farthest_stop' => $stop?->name,
-                'seats_left' => $trip->seatsLeft(),
-                'accepts_riders' => $trip->acceptsRiders(),
-                'riders' => $trip->riders->map(fn (\App\Models\TripRider $rider) => [
-                    'id' => $rider->id,
-                    'vehicle_request_id' => $rider->vehicle_request_id,
-                    'requester' => $rider->vehicleRequest?->requester?->full_name ?? $rider->vehicleRequest?->requester_name,
-                    'requester_id' => $rider->vehicleRequest?->requester_id,
-                    'destination' => $rider->vehicleRequest?->destination,
-                    'number_of_passengers' => (int) $rider->vehicleRequest?->number_of_passengers,
-                    'stop' => $rider->routeStop?->name,
-                    'route_stop_id' => $rider->route_stop_id,
-                    'leg' => $rider->leg,
-                    'leg_label' => \App\Models\TripRider::LEG_LABELS[$rider->leg] ?? $rider->leg,
-                ])->values(),
-            ],
-        ];
-    }
 
     /** Driver status fields; filled only when the status relations are loaded. */
     public static function driverStatus($trip): array
@@ -167,7 +124,6 @@ class TripResource extends JsonResource
                 'contact_number' => $this->driver->contact_number,
             ] : null,
             ...self::driverStatus($this->resource),
-            ...self::sharing($this->resource),
         ];
     }
 }

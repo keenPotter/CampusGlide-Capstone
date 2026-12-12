@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Allocation;
 use App\Models\Driver;
 use App\Models\RescheduleRequest;
+use App\Models\ResourceUnavailability;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -12,18 +13,14 @@ use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Rules checked before a vehicle and driver are assigned to a trip:
- *  - Vehicle maintenance blocks the vehicle for the full maintenance date.
- *  - Seats: the request's passengers must fit in the vehicle's capacity.
- *  - Time overlap: a vehicle or driver cannot be on two active trips at the same time.
- *    Trips are compared by their full interval (start date/time to end date/time), so two
- *    trips on the same day are allowed when their times do not overlap, and a multi-day
- *    trip blocks every day it covers.
+ *  - Vehicle maintenance and admin-set date ranges block the relevant resource.
+ *  - Inclusive trips can reuse resources for additional runs.
+ *  - Exclusive requests can join an active exclusive assignment until vehicle capacity is reached.
  *
  * When an ACTIVE trip is reassigned, the vehicle or driver that is not being
  * replaced is not checked for "readiness" again. They are already marked
@@ -105,19 +102,17 @@ class AllocationService
                 ]
             );
 
-            // Whether the vehicle and driver are busy is read from their active trips; nothing else is stored.
+            // Manual availability periods are independent from trip assignment records.
             return $allocation;
         });
     }
 
-    /**
-     * Shape of a vehicle in the dropdown (and in the quick-add response).
-     * $scheduledTrips describes active trips on the selected dates.
-     */
+    /** Shape of a vehicle in the dropdown (and in the quick-add response). */
     public static function vehicleOption(
         Vehicle $v,
         ?string $unavailableReason = null,
-        array $scheduledTrips = []
+        ?array $sharedTrip = null,
+        ?string $availabilityNote = null
     ): array
     {
         return [
@@ -130,7 +125,8 @@ class AllocationService
             'capacity' => $v->capacity,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
-            'scheduled_trips' => $scheduledTrips,
+            'shared_trip' => $sharedTrip,
+            'availability_note' => $availabilityNote,
         ];
     }
 
@@ -138,7 +134,8 @@ class AllocationService
     public static function driverOption(
         Driver $d,
         ?string $unavailableReason = null,
-        array $scheduledTrips = []
+        ?array $sharedTrip = null,
+        ?string $availabilityNote = null
     ): array
     {
         $name = $d->full_name ?: "Driver #{$d->id}";
@@ -158,7 +155,8 @@ class AllocationService
             'address' => $d->address,
             'available' => $unavailableReason === null,
             'unavailable_reason' => $unavailableReason,
-            'scheduled_trips' => $scheduledTrips,
+            'shared_trip' => $sharedTrip,
+            'availability_note' => $availabilityNote,
         ];
     }
 
@@ -297,9 +295,6 @@ class AllocationService
                 'status' => 'pending',
             ]);
 
-            // Riders lose this ride; their requests stay approved and wait for a vehicle again.
-            $trip->riders()->delete();
-
             // A cancelled trip is not active, so its vehicle and driver are free again.
             // The requester's reason is kept once, on the date change record.
             $trip->forceFill([
@@ -408,44 +403,58 @@ class AllocationService
     }
 
     /**
-     * Move the date of a SCHEDULED trip (and of its vehicle request).
-     * The vehicle must not have maintenance on the new dates.
+     * Move a SCHEDULED trip only when its assigned resources remain available.
      *
      * @return string the old date (YYYY-MM-DD)
      */
     public function moveTrip(Trip $trip, string $newDate): string
     {
-        if ($trip->trip_status !== 'scheduled') {
-            throw ValidationException::withMessages([
-                'new_date' => "Only scheduled trips can have their date changed (this trip is {$trip->trip_status}).",
-            ]);
-        }
+        $lockedVehicleId = (int) $trip->vehicle_id;
+        $lockedDriverId = (int) $trip->driver_id;
 
-        $old = Carbon::parse($trip->trip_date)->toDateString();
+        return DB::transaction(function () use ($trip, $newDate, $lockedVehicleId, $lockedDriverId) {
+            Vehicle::query()->whereKey($lockedVehicleId)->lockForUpdate()->firstOrFail();
+            Driver::query()->whereKey($lockedDriverId)->lockForUpdate()->firstOrFail();
+            $trip = Trip::query()->whereKey($trip->id)->lockForUpdate()->firstOrFail();
+            if (
+                (int) $trip->vehicle_id !== $lockedVehicleId
+                || (int) $trip->driver_id !== $lockedDriverId
+            ) {
+                throw ValidationException::withMessages([
+                    'new_date' => 'The trip assignment changed. Refresh and try again.',
+                ]);
+            }
+            if ($trip->trip_status !== 'scheduled') {
+                throw ValidationException::withMessages([
+                    'new_date' => "Only scheduled trips can have their date changed (this trip is {$trip->trip_status}).",
+                ]);
+            }
 
-        if ($newDate === $old) {
-            throw ValidationException::withMessages(['new_date' => 'The new date is the same as the current date.']);
-        }
+            $old = Carbon::parse($trip->trip_date)->toDateString();
 
-        $driver = Driver::findOrFail($trip->driver_id);
-        $vehicleRequest = VehicleRequest::findOrFail($trip->vehicle_request_id);
-        [$startDate, $endDate] = $this->tripRange($vehicleRequest, $newDate);
+            if ($newDate === $old) {
+                throw ValidationException::withMessages(['new_date' => 'The new date is the same as the current date.']);
+            }
 
-        $this->assertLicenseValidOn($driver, $endDate);
+            $vehicleRequest = VehicleRequest::findOrFail($trip->vehicle_request_id);
+            [$startDate, $endDate] = $this->tripRange($vehicleRequest, $newDate);
 
-        $this->assertNoMaintenance((int) $trip->vehicle_id, $startDate, $endDate);
+            $this->assertNoMaintenance((int) $trip->vehicle_id, $startDate, $endDate);
+            $this->assertNoManualUnavailability('vehicle_id', (int) $trip->vehicle_id, $startDate, $endDate);
+            $this->assertNoManualUnavailability('driver_id', (int) $trip->driver_id, $startDate, $endDate);
+            $this->assertNoOverlappingAssignments(
+                $vehicleRequest,
+                Vehicle::findOrFail($trip->vehicle_id),
+                Driver::findOrFail($trip->driver_id),
+                $startDate,
+                $endDate,
+                (string) ($trip->departure_time ?: '00:00:00'),
+                $trip->estimated_return_time,
+                (int) $trip->id
+            );
 
-        $this->assertNoConflicts(
-            (int) $trip->vehicle_id,
-            (int) $trip->driver_id,
-            $startDate,
-            $endDate,
-            $trip->id,
-            substr((string) $trip->departure_time, 0, 5),
-            $trip->estimated_return_time ? substr((string) $trip->estimated_return_time, 0, 5) : null
-        );
-
-        return $this->shiftTripDate($trip, $newDate);
+            return $this->shiftTripDate($trip, $newDate);
+        });
     }
 
     /**
@@ -496,56 +505,41 @@ class AllocationService
         bool $allowPending = false,
         ?string $newEndDate = null
     ): void {
-        $driverAccount = User::query()
-            ->where('driver_id', $driver->id)
-            ->where('role', User::ROLE_DRIVER)
-            ->lockForUpdate()
-            ->first();
-
-        if ($driverAccount && ! $driverAccount->is_active) {
-            throw ValidationException::withMessages([
-                'driver_id' => 'This driver account is inactive and cannot be allocated.',
-            ]);
-        }
+        Vehicle::query()->whereKey($vehicle->id)->lockForUpdate()->firstOrFail();
+        Driver::query()->whereKey($driver->id)->lockForUpdate()->firstOrFail();
 
         [$startDate, $endDate] = $this->tripRange($vehicleRequest, $newDate, $newEndDate);
-        $ignoreTripId = $currentTrip?->id;
 
         $this->assertRequestIsApproved($vehicleRequest, $allowPending);
-        $this->assertNotAlreadyAllocated($vehicleRequest, $ignoreTripId);
+        $this->assertNotAlreadyAllocated($vehicleRequest, $currentTrip?->id);
+        $this->assertVehicleCapacity($vehicleRequest, $vehicle);
 
         $this->assertNoMaintenance((int) $vehicle->id, $startDate, $endDate);
-        // A shared trip must also seat its riders on the fuller leg.
-        $passengers = $currentTrip
-            ? max($currentTrip->seatLoads())
-            : (int) $vehicleRequest->number_of_passengers;
-        $this->assertFitsCapacity($vehicle, $passengers);
-
-        // Conflicts are reported together (vehicle and driver) so the conflict window lists them all.
-        $this->assertNoConflicts(
-            (int) $vehicle->id,
-            (int) $driver->id,
+        $this->assertNoManualUnavailability('vehicle_id', (int) $vehicle->id, $startDate, $endDate);
+        $this->assertNoManualUnavailability('driver_id', (int) $driver->id, $startDate, $endDate);
+        $this->assertNoOverlappingAssignments(
+            $vehicleRequest,
+            $vehicle,
+            $driver,
             $startDate,
             $endDate,
-            $ignoreTripId,
-            substr((string) $vehicleRequest->departure_time, 0, 5),
-            $vehicleRequest->estimated_return_time
-                ? substr((string) $vehicleRequest->estimated_return_time, 0, 5)
-                : null
+            (string) ($vehicleRequest->departure_time ?: '00:00:00'),
+            $vehicleRequest->estimated_return_time,
+            $currentTrip?->id
         );
+    }
 
-        if (! $currentTrip || (int) $vehicle->id !== (int) $currentTrip->vehicle_id) {
-            $this->assertVehicleReady($vehicle);
+    private function assertVehicleCapacity(VehicleRequest $vehicleRequest, Vehicle $vehicle): void
+    {
+        $capacity = $vehicle->capacity;
+        $passengers = $vehicleRequest->number_of_passengers;
+        if ($capacity === null || $passengers === null || (int) $passengers <= (int) $capacity) {
+            return;
         }
 
-        if (! $currentTrip || (int) $driver->id !== (int) $currentTrip->driver_id) {
-            $this->assertDriverReady($driver, $endDate);
-        }
-
-        // A driver who is kept on the trip still needs a valid license on the new dates.
-        if ($newDate) {
-            $this->assertLicenseValidOn($driver, $endDate);
-        }
+        throw ValidationException::withMessages([
+            'vehicle_id' => "This vehicle has {$capacity} seats, but the trip has {$passengers} passengers.",
+        ]);
     }
 
     /**
@@ -560,87 +554,330 @@ class AllocationService
             ->whereIn('trips.trip_status', self::ACTIVE)
             ->whereDate('trips.trip_date', '<=', $endDate)
             ->whereRaw('DATE(COALESCE(vehicle_requests.trip_end_date, trips.trip_date)) >= ?', [$startDate])
-            ->when($ignoreTripId, fn (Builder $q) => $q->where('trips.id', '!=', $ignoreTripId));
+            ->when($ignoreTripId, fn (Builder $q) => $q->where('trips.id', '!=', $ignoreTripId))
+            ->orderBy('trips.id');
     }
 
     /**
-     * Vehicles and drivers that cannot be assigned for the given dates and times, with the reason,
-     * plus every active trip on those dates (shown as a notice in the dropdowns).
-     *
-     * A trip whose time overlaps the requested times makes its vehicle and driver unavailable.
-     * Without times, any trip on the same dates does.
+     * Maintenance and admin-set periods block resources; inclusive trips can be reused and exclusive
+     * trip assignments accept additional exclusive requests only while vehicle seats remain.
      *
      * @return array{
      *     unavailable: array{vehicles: array<int,string>, drivers: array<int,string>},
-     *     scheduled_trips: array{
-     *         vehicles: array<int,list<array{start_date:string,end_date:string,destination:string,status:string}>>,
-     *         drivers: array<int,list<array{start_date:string,end_date:string,destination:string,status:string}>>
-     *     }
+     *     shared_trips: array{vehicles:array<int,array<string,mixed>>,drivers:array<int,array<string,mixed>>},
+     *     available_notes: array{vehicles:array<int,string>,drivers:array<int,string>},
+     *     allocation_counts: array{vehicles:array<int,int>,drivers:array<int,int>},
+     *     active_trips: array{vehicles:array<int,array<string,mixed>>,drivers:array<int,array<string,mixed>>}
      * }
      */
     public function availability(
         string $startDate,
         string $endDate,
-        ?int $ignoreTripId = null,
         ?string $startTime = null,
-        ?string $endTime = null
+        ?string $endTime = null,
+        ?int $ignoreTripId = null,
+        ?string $tripType = null,
+        ?string $destination = null,
+        ?int $passengerCount = null
     ): array
     {
         $vehicles = [];
         $drivers = [];
-        $scheduledTrips = ['vehicles' => [], 'drivers' => []];
-
-        $mark = function (array &$list, int $id, Trip $trip) {
-            $inProgress = $trip->trip_status === 'in_progress';
-
-            // An in-progress trip is the stronger reason, so it replaces a "scheduled" one.
-            if (! isset($list[$id]) || $inProgress) {
-                $list[$id] = $inProgress ? 'On a trip (in progress) at this time' : 'Has a scheduled trip at this time';
-            }
-        };
-
-        foreach ($this->busyTrips($startDate, $endDate, $ignoreTripId)
-            ->with(['vehicleRequest', 'latestStatusUpdate', 'statusUpdates'])
-            ->get() as $trip) {
-            $overlaps = ! ($startTime && $endTime)
-                || $this->timeRangesOverlap($trip, $startDate, $endDate, $startTime, $endTime);
-
-            if ($overlaps) {
-                $mark($vehicles, (int) $trip->vehicle_id, $trip);
-                $mark($drivers, (int) $trip->driver_id, $trip);
-            }
-
-            $tripStart = Carbon::parse($trip->trip_date)->toDateString();
-            $tripEnd = $trip->vehicleRequest?->trip_end_date?->toDateString() ?? $tripStart;
-            $schedule = [
-                'start_date' => max($startDate, $tripStart),
-                'end_date' => min($endDate, $tripEnd),
-                'destination' => (string) $trip->destination,
-                'status' => (string) $trip->trip_status,
-            ];
-
-            $scheduledTrips['vehicles'][(int) $trip->vehicle_id][] = $schedule;
-            $scheduledTrips['drivers'][(int) $trip->driver_id][] = $schedule;
-        }
+        $sharedTrips = ['vehicles' => [], 'drivers' => []];
+        $availableNotes = ['vehicles' => [], 'drivers' => []];
+        $allocationCounts = ['vehicles' => [], 'drivers' => []];
+        $activeTrips = ['vehicles' => [], 'drivers' => []];
 
         foreach ($this->maintenanceLogsBetweenDates($startDate, $endDate)->get() as $maintenance) {
+            $date = $maintenance->maintenance_date->toDateString();
             $vehicles[$maintenance->vehicle_id] = $maintenance->status === 'in_progress'
-                ? 'Maintenance in progress on this date'
-                : 'Scheduled maintenance on this date';
+                ? "Under maintenance in progress on {$date}"
+                : "Under maintenance on {$date}";
+        }
+
+        foreach (ResourceUnavailability::query()
+            ->whereNotNull('vehicle_id')
+            ->whereDate('start_date', '<=', $endDate)
+            ->whereDate('end_date', '>=', $startDate)
+            ->orderBy('start_date')
+            ->get() as $period) {
+            if (! isset($vehicles[$period->vehicle_id])) {
+                $vehicles[$period->vehicle_id] = $this->unavailabilityReason($period);
+            }
+        }
+
+        foreach (ResourceUnavailability::query()
+            ->whereNotNull('driver_id')
+            ->whereDate('start_date', '<=', $endDate)
+            ->whereDate('end_date', '>=', $startDate)
+            ->orderBy('start_date')
+            ->get() as $period) {
+            if (! isset($drivers[$period->driver_id])) {
+                $drivers[$period->driver_id] = $this->unavailabilityReason($period);
+            }
+        }
+
+        if ($startTime !== null) {
+            $trips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
+                ->with(['vehicleRequest', 'vehicle', 'driver', 'statusUpdates', 'latestStatusUpdate'])
+                ->get();
+            $overlappingTrips = $trips->filter(
+                fn (Trip $trip) => $this->timeRangesOverlap(
+                    $trip,
+                    $startDate,
+                    $endDate,
+                    $startTime,
+                    $endTime
+                )
+            )->values();
+
+            foreach ($overlappingTrips as $trip) {
+                $vehicleId = (int) $trip->vehicle_id;
+                $driverId = (int) $trip->driver_id;
+                $activeDestination = trim((string) ($trip->destination ?? ''));
+                $activeTripType = (string) ($trip->vehicleRequest?->trip_type ?? '');
+                $tripPassengers = (int) ($trip->vehicleRequest?->number_of_passengers ?? 0);
+                $capacity = $trip->vehicle?->capacity;
+
+                $allocationCounts['vehicles'][$vehicleId] = ($allocationCounts['vehicles'][$vehicleId] ?? 0) + 1;
+                $allocationCounts['drivers'][$driverId] = ($allocationCounts['drivers'][$driverId] ?? 0) + 1;
+                $activeTrips['vehicles'][$vehicleId] ??= [
+                    'destination' => $activeDestination,
+                    'trip_type' => $activeTripType,
+                    'passengers' => $tripPassengers,
+                    'capacity' => $capacity,
+                    'driver_id' => $driverId,
+                    'driver_name' => $trip->driver?->full_name,
+                    'trip_id' => (int) $trip->id,
+                ];
+                $activeTrips['drivers'][$driverId] ??= [
+                    'destination' => $activeDestination,
+                    'trip_type' => $activeTripType,
+                    'passengers' => $tripPassengers,
+                    'capacity' => $capacity,
+                    'vehicle_id' => $vehicleId,
+                    'vehicle_label' => $trip->vehicle
+                        ? "{$trip->vehicle->vehicle_model} ({$trip->vehicle->plate_number})"
+                        : null,
+                    'trip_id' => (int) $trip->id,
+                ];
+            }
+
+            $reusableInclusive = fn (Trip $trip) => $this->isReusableInclusiveTrip($trip);
+            $blockingTrips = $overlappingTrips->reject($reusableInclusive)->values();
+            $shareableGroups = [];
+            $blockedGroupReasons = [];
+
+            foreach ($overlappingTrips->filter($reusableInclusive) as $trip) {
+                $note = 'Available for another inclusive run to ' . ($trip->destination ?: 'the scheduled destination');
+                $availableNotes['vehicles'][$trip->vehicle_id] ??= $note;
+                $availableNotes['drivers'][$trip->driver_id] ??= $note;
+            }
+
+            $exclusiveGroups = $blockingTrips
+                ->filter(fn (Trip $trip) => $trip->vehicleRequest?->trip_type === 'exclusive')
+                    ->groupBy(fn (Trip $trip) => "{$trip->vehicle_id}:{$trip->driver_id}");
+
+            foreach ($exclusiveGroups as $key => $group) {
+                $first = $group->first();
+                $vehicleId = (int) $first->vehicle_id;
+                $driverId = (int) $first->driver_id;
+                $tripIds = $group->pluck('id')->all();
+                $hasOtherConflict = $blockingTrips->contains(function (Trip $trip) use ($tripIds, $vehicleId, $driverId) {
+                    if (in_array((int) $trip->id, $tripIds, true)) {
+                        return false;
+                    }
+
+                    return (int) $trip->vehicle_id === $vehicleId
+                        || (int) $trip->driver_id === $driverId;
+                });
+
+                if ($hasOtherConflict || isset($vehicles[$vehicleId]) || isset($drivers[$driverId])) {
+                    $otherTrip = $blockingTrips->first(function (Trip $trip) use ($tripIds, $vehicleId, $driverId) {
+                        return ! in_array((int) $trip->id, $tripIds, true)
+                            && ((int) $trip->vehicle_id === $vehicleId || (int) $trip->driver_id === $driverId);
+                    });
+                    $otherDestination = trim((string) ($otherTrip?->destination ?? ''));
+                    $blockedGroupReasons[$key] = $otherDestination !== ''
+                        ? "Vehicle/driver is committed to another trip to {$otherDestination}."
+                        : 'Vehicle/driver conflicts with another active trip.';
+                    continue;
+                }
+
+                if ($tripType !== 'exclusive' || $passengerCount === null) {
+                    $groupDestination = trim((string) ($first->destination ?? '')) ?: 'the scheduled destination';
+                    $blockedGroupReasons[$key] = "Only exclusive requests can join the trip to {$groupDestination}.";
+                    continue;
+                }
+
+                $capacity = $first->vehicle?->capacity;
+                if ($capacity === null || (int) $capacity <= 0) {
+                    $blockedGroupReasons[$key] = 'Vehicle capacity is not recorded, so available seats cannot be verified.';
+                    continue;
+                }
+
+                $occupiedSeats = (int) $group->sum(
+                    fn (Trip $trip) => (int) ($trip->vehicleRequest?->number_of_passengers ?? 0)
+                );
+                $remainingSeats = max(0, (int) $capacity - $occupiedSeats);
+                $groupDestination = trim((string) ($first->destination ?? '')) ?: 'the scheduled destination';
+                $activeTrips['vehicles'][$vehicleId]['passengers'] = $occupiedSeats;
+                $activeTrips['vehicles'][$vehicleId]['capacity'] = (int) $capacity;
+                $activeTrips['vehicles'][$vehicleId]['driver_id'] = $driverId;
+                $activeTrips['vehicles'][$vehicleId]['driver_name'] = $first->driver?->full_name;
+                $activeTrips['vehicles'][$vehicleId]['destination'] = $groupDestination;
+                $activeTrips['vehicles'][$vehicleId]['trip_type'] = 'exclusive';
+                $activeTrips['drivers'][$driverId]['passengers'] = $occupiedSeats;
+                $activeTrips['drivers'][$driverId]['capacity'] = (int) $capacity;
+                $activeTrips['drivers'][$driverId]['destination'] = $groupDestination;
+                $activeTrips['drivers'][$driverId]['trip_type'] = 'exclusive';
+                $activeTrips['drivers'][$driverId]['vehicle_label'] = $first->vehicle
+                    ? "{$first->vehicle->vehicle_model} ({$first->vehicle->plate_number})"
+                    : null;
+                if ($remainingSeats < $passengerCount) {
+                    $blockedGroupReasons[$key] = $remainingSeats === 0
+                        ? "Full for the exclusive trip to {$groupDestination}: {$occupiedSeats}/{$capacity} seats occupied."
+                        : "Only {$remainingSeats} seat(s) remain for the exclusive trip to {$groupDestination}.";
+                    continue;
+                }
+
+                $sharedTrips['vehicles'][$vehicleId] = [
+                    'trip_id' => (int) $first->id,
+                    'driver_id' => $driverId,
+                    'remaining_seats' => $remainingSeats,
+                    'occupied_seats' => $occupiedSeats,
+                    'capacity' => (int) $capacity,
+                    'destination' => $groupDestination,
+                    'trip_type' => 'exclusive',
+                    'allocation_count' => $group->count(),
+                    'driver_name' => $first->driver?->full_name,
+                    'vehicle_label' => $first->vehicle
+                        ? "{$first->vehicle->vehicle_model} ({$first->vehicle->plate_number})"
+                        : null,
+                ];
+                $sharedTrips['drivers'][$driverId] = [
+                    'trip_id' => (int) $first->id,
+                    'vehicle_id' => $vehicleId,
+                    'remaining_seats' => $remainingSeats,
+                    'occupied_seats' => $occupiedSeats,
+                    'capacity' => (int) $capacity,
+                    'destination' => $groupDestination,
+                    'trip_type' => 'exclusive',
+                    'allocation_count' => $group->count(),
+                    'vehicle_label' => $first->vehicle
+                        ? "{$first->vehicle->vehicle_model} ({$first->vehicle->plate_number})"
+                        : null,
+                ];
+                $shareableGroups[$key] = true;
+            }
+
+            foreach ($overlappingTrips as $trip) {
+                if ($reusableInclusive($trip)) {
+                    continue;
+                }
+
+                $key = "{$trip->vehicle_id}:{$trip->driver_id}";
+                if (isset($shareableGroups[$key])) {
+                    continue;
+                }
+
+                $reason = $blockedGroupReasons[$key]
+                    ?? "The active trip to {$trip->destination} does not allow this assignment.";
+                if (! isset($vehicles[$trip->vehicle_id])) {
+                    $vehicles[$trip->vehicle_id] = $reason;
+                }
+                if (! isset($drivers[$trip->driver_id])) {
+                    $drivers[$trip->driver_id] = $reason;
+                }
+            }
         }
 
         return [
             'unavailable' => ['vehicles' => $vehicles, 'drivers' => $drivers],
-            'scheduled_trips' => $scheduledTrips,
+            'shared_trips' => $sharedTrips,
+            'available_notes' => $availableNotes,
+            'allocation_counts' => $allocationCounts,
+            'active_trips' => $activeTrips,
         ];
     }
 
-    /**
-     * Compares two complete trip intervals. Back-to-back trips are allowed when one
-     * returns at exactly the time the next one departs.
-     * A trip with no estimated return time is treated as lasting until the end of its last day.
-     */
-    protected function timeRangesOverlap(
+    private function assertNoOverlappingAssignments(
+        VehicleRequest $vehicleRequest,
+        Vehicle $vehicle,
+        Driver $driver,
+        string $startDate,
+        string $endDate,
+        string $startTime,
+        ?string $endTime,
+        ?int $ignoreTripId
+    ): void {
+        $trips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
+            ->with(['vehicleRequest', 'statusUpdates', 'latestStatusUpdate'])
+            ->get();
+
+        $errors = [];
+        $sharedTrips = collect();
+        foreach ($trips as $trip) {
+            if (! $this->timeRangesOverlap($trip, $startDate, $endDate, $startTime, $endTime)) {
+                continue;
+            }
+
+            if ($this->isReusableInclusiveTrip($trip)) {
+                continue;
+            }
+
+            $canJoinExclusiveTrip = (int) $trip->vehicle_id === (int) $vehicle->id
+                && (int) $trip->driver_id === (int) $driver->id
+                && $trip->vehicleRequest?->trip_type === 'exclusive'
+                && $vehicleRequest->trip_type === 'exclusive';
+
+            if ($canJoinExclusiveTrip) {
+                $sharedTrips->push($trip);
+                continue;
+            }
+
+            if ((int) $trip->vehicle_id === (int) $vehicle->id) {
+                $errors['vehicle_id'] = "This vehicle conflicts with another active trip assignment (#{$trip->id}).";
+            }
+            if ((int) $trip->driver_id === (int) $driver->id) {
+                $errors['driver_id'] = "This driver conflicts with another active trip assignment (#{$trip->id}).";
+            }
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        if ($sharedTrips->isNotEmpty()) {
+            $capacity = $vehicle->capacity;
+            if ($capacity === null) {
+                throw ValidationException::withMessages([
+                    'vehicle_id' => 'Vehicle capacity is not recorded, so this trip cannot accept additional passengers.',
+                ]);
+            }
+
+            $occupiedSeats = (int) $sharedTrips->sum(
+                fn (Trip $trip) => (int) ($trip->vehicleRequest?->number_of_passengers ?? 0)
+            );
+            $remainingSeats = max(0, (int) $capacity - $occupiedSeats);
+            $passengers = (int) $vehicleRequest->number_of_passengers;
+            if ($remainingSeats < $passengers) {
+                $message = $remainingSeats === 0
+                    ? "The exclusive trip is full: {$occupiedSeats}/{$capacity} seats occupied."
+                    : "Only {$remainingSeats} seat(s) remain on the exclusive trip.";
+                throw ValidationException::withMessages([
+                    'vehicle_id' => $message,
+                ]);
+            }
+        }
+    }
+
+    private function isReusableInclusiveTrip(Trip $trip): bool
+    {
+        return $trip->vehicleRequest?->trip_type === 'inclusive';
+    }
+
+    private function timeRangesOverlap(
         Trip $existingTrip,
         string $requestedStartDate,
         string $requestedEndDate,
@@ -649,7 +886,7 @@ class AllocationService
     ): bool {
         $existingStartDate = Carbon::parse($existingTrip->trip_date)->toDateString();
         $existingEndDate = $existingTrip->vehicleRequest?->trip_end_date?->toDateString() ?? $existingStartDate;
-        $existingStartTime = substr((string) $existingTrip->departure_time, 0, 5);
+        $existingStartTime = substr((string) ($existingTrip->departure_time ?: '00:00:00'), 0, 8);
         $existingEndTime = substr((string) ($existingTrip->estimated_return_time ?: '23:59:59'), 0, 8);
 
         $existingStart = Carbon::parse("{$existingStartDate} {$existingStartTime}");
@@ -659,8 +896,6 @@ class AllocationService
 
         $overlaps = fn (Carbon $start, Carbon $end) => $start->lt($requestedEnd) && $end->gt($requestedStart);
 
-        // The driver reported being back on campus mid-trip: the vehicle and driver are
-        // free from that moment until the planned pickup.
         $backAt = $existingTrip->backOnCampusAt();
         $pickupAt = $existingTrip->freeUntil();
         if ($backAt && $pickupAt && $pickupAt->gt($backAt)) {
@@ -669,117 +904,6 @@ class AllocationService
         }
 
         return $overlaps($existingStart, $existingEnd);
-    }
-
-    /**
-     * The request's passengers must fit in the vehicle. A vehicle without a recorded capacity is not checked.
-     */
-    protected function assertFitsCapacity(Vehicle $vehicle, int $passengers): void
-    {
-        if ($vehicle->capacity && $passengers > (int) $vehicle->capacity) {
-            throw ValidationException::withMessages([
-                'vehicle_id' => "This vehicle seats {$vehicle->capacity} passengers, but the trip has {$passengers}. Choose a larger vehicle.",
-            ]);
-        }
-    }
-
-    /**
-     * Checks the vehicle AND the driver together and reports every conflict in one 422 response.
-     * Candidate trips are first selected by overlapping dates, then filtered by exact start/end times.
-     *
-     * The response has:
-     *  - "conflicts": the full list (one entry for each conflicting trip and subject)
-     *  - "conflict": the first entry, kept for code that reads a single conflict
-     */
-    protected function assertNoConflicts(
-        int $vehicleId,
-        int $driverId,
-        string $startDate,
-        string $endDate,
-        ?int $ignoreTripId,
-        ?string $startTime = null,
-        ?string $endTime = null
-    ): void {
-        $conflicts = [];
-
-        foreach (['vehicle_id' => $vehicleId, 'driver_id' => $driverId] as $column => $id) {
-            $trips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
-                ->where("trips.{$column}", $id)
-                ->with(['vehicle', 'driver', 'vehicleRequest', 'latestStatusUpdate', 'statusUpdates'])
-                ->get();
-
-            if ($startTime) {
-                $trips = $trips->filter(fn (Trip $trip) => $this->timeRangesOverlap(
-                    $trip, $startDate, $endDate, $startTime, $endTime
-                ));
-            }
-
-            foreach ($trips as $trip) {
-                $conflicts[] = $this->conflictDetails($column, $id, $trip);
-            }
-        }
-
-        if (! $conflicts) {
-            return;
-        }
-
-        $errors = [];
-        foreach ($conflicts as $conflict) {
-            $field = $conflict['type'] === 'vehicle' ? 'vehicle_id' : 'driver_id';
-            $errors[$field][] = $conflict['message'];
-        }
-
-        // 422 with "conflicts" details for the conflict window of the frontend.
-        throw new HttpResponseException(response()->json([
-            'message' => implode(' ', array_column($conflicts, 'message')),
-            'errors' => $errors,
-            'conflict' => $conflicts[0],
-            'conflicts' => $conflicts,
-        ], 422));
-    }
-
-    /**
-     * Details of one conflict, for the conflict window.
-     *
-     * @param  string  $column  'driver_id' or 'vehicle_id'
-     * @param  Trip  $conflict  the trip that is already using the vehicle or driver
-     */
-    protected function conflictDetails(string $column, int $id, Trip $conflict): array
-    {
-        $conflict->loadMissing(['vehicle', 'driver', 'vehicleRequest']);
-
-        $isVehicle = $column === 'vehicle_id';
-        $vehicleLabel = $conflict->vehicle
-            ? trim("{$conflict->vehicle->vehicle_model} ({$conflict->vehicle->plate_number})")
-            : null;
-        $driverLabel = $conflict->driver?->full_name;
-
-        // The subject is the one being assigned, which is also the one already on the conflicting trip.
-        $subjectName = $isVehicle ? ($vehicleLabel ?? 'Vehicle') : ($driverLabel ?: "Driver #{$id}");
-
-        $startDate = Carbon::parse($conflict->trip_date)->toDateString();
-        $endDate = Carbon::parse($conflict->vehicleRequest?->trip_end_date ?? $conflict->trip_date)->toDateString();
-
-        $when = $endDate === $startDate
-            ? Carbon::parse($startDate)->format('F j, Y')
-            : Carbon::parse($startDate)->format('F j, Y') . ' to ' . Carbon::parse($endDate)->format('F j, Y');
-
-        $message = "{$subjectName} is already scheduled on {$when} at {$conflict->departure_time}"
-            . ($conflict->estimated_return_time ? " – {$conflict->estimated_return_time}" : '') . '.';
-
-        return [
-            'type' => $isVehicle ? 'vehicle' : 'driver',
-            'subject' => $subjectName,
-            'trip_id' => $conflict->id,
-            'date' => $startDate,
-            'end_date' => $endDate,
-            'start' => $conflict->departure_time,
-            'end' => $conflict->estimated_return_time,
-            'destination' => $conflict->destination,
-            'driver' => $driverLabel,
-            'vehicle' => $vehicleLabel,
-            'message' => $message,
-        ];
     }
 
     /**
@@ -825,55 +949,6 @@ class AllocationService
             ]);
         }
 
-        $ride = \App\Models\TripRider::where('vehicle_request_id', $vehicleRequest->id)->first();
-        if ($ride) {
-            throw ValidationException::withMessages([
-                'vehicle_request_id' => 'This request is riding along on shared trip #' . $ride->trip_id . '. Remove it from that trip first.',
-            ]);
-        }
-    }
-
-    protected function assertVehicleReady(Vehicle $vehicle): void
-    {
-        // Other trips are checked by time (assertNoConflicts) and maintenance by date.
-        if (! $vehicle->is_active || $vehicle->status !== 'available') {
-            throw ValidationException::withMessages([
-                'vehicle_id' => "This vehicle is currently '{$vehicle->status}' and is not ready for dispatch.",
-            ]);
-        }
-    }
-
-    /**
-     * The license is checked against the LAST TRIP DATE, not today.
-     */
-    protected function assertDriverReady(Driver $driver, string $lastTripDate): void
-    {
-        // The driver's Driver account must be active.
-        if (! $driver->is_active) {
-            throw ValidationException::withMessages([
-                'driver_id' => 'This driver\'s account is inactive, so they cannot be assigned.',
-            ]);
-        }
-
-        // Set by hand (for example on leave). Other trips are checked by time (assertNoConflicts).
-        if (! $driver->is_available) {
-            throw ValidationException::withMessages([
-                'driver_id' => 'This driver is currently marked unavailable.',
-            ]);
-        }
-
-        $this->assertLicenseValidOn($driver, $lastTripDate);
-    }
-
-    protected function assertLicenseValidOn(Driver $driver, string $date): void
-    {
-        $expiry = $driver->license_expiry_date?->toDateString();
-
-        if ($expiry && $expiry < $date) {
-            throw ValidationException::withMessages([
-                'driver_id' => "This driver's license expires before the trip date.",
-            ]);
-        }
     }
 
     protected function assertNoMaintenance(int $vehicleId, string $startDate, string $endDate): void
@@ -899,7 +974,36 @@ class AllocationService
     {
         return VehicleMaintenance::query()
             ->whereIn('status', VehicleMaintenance::BLOCKING_STATUSES)
-            ->whereBetween('maintenance_date', [$startDate, $endDate]);
+            ->where(function (Builder $query) use ($startDate, $endDate) {
+                $query->where('status', 'in_progress')
+                    ->orWhereBetween('maintenance_date', [$startDate, $endDate]);
+            });
+    }
+
+    private function assertNoManualUnavailability(
+        string $resourceColumn,
+        int $resourceId,
+        string $startDate,
+        string $endDate
+    ): void {
+        $period = ResourceUnavailability::query()
+            ->where($resourceColumn, $resourceId)
+            ->whereDate('start_date', '<=', $endDate)
+            ->whereDate('end_date', '>=', $startDate)
+            ->orderBy('start_date')
+            ->first();
+
+        if ($period) {
+            throw ValidationException::withMessages([
+                $resourceColumn === 'vehicle_id' ? 'vehicle_id' : 'driver_id' =>
+                    "This resource is marked unavailable from {$period->start_date->toDateString()} through {$period->end_date->toDateString()}: {$period->reason}",
+            ]);
+        }
+    }
+
+    private function unavailabilityReason(ResourceUnavailability $period): string
+    {
+        return "Admin-set period from {$period->start_date->toDateString()} through {$period->end_date->toDateString()}: {$period->reason}";
     }
 
 }

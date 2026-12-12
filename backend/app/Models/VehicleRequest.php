@@ -64,12 +64,6 @@ class VehicleRequest extends Model
         return $this->hasOne(Trip::class, 'vehicle_request_id');
     }
 
-    /** The shared trip this request rides along on, when it was added to one instead of getting its own. */
-    public function ride()
-    {
-        return $this->hasOne(TripRider::class, 'vehicle_request_id');
-    }
-
     public function requester()
     {
         return $this->belongsTo(User::class, 'requester_id');

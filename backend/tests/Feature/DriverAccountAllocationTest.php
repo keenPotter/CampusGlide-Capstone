@@ -15,7 +15,7 @@ class DriverAccountAllocationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_allocation_options_hide_drivers_with_deactivated_accounts(): void
+    public function test_allocation_options_include_drivers_with_deactivated_accounts(): void
     {
         $staff = User::factory()->create(['role' => User::ROLE_STAFF]);
         $activeDriver = $this->createDriver('Active', 'Driver', 'ACCOUNT-ALLOC-001');
@@ -35,11 +35,10 @@ class DriverAccountAllocationTest extends TestCase
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/allocation-options?skip_completion=1')
             ->assertOk()
-            ->assertJsonCount(1, 'drivers')
-            ->assertJsonPath('drivers.0.id', $activeDriver->id);
+            ->assertJsonCount(2, 'drivers');
     }
 
-    public function test_driver_with_deactivated_account_cannot_be_allocated(): void
+    public function test_driver_with_deactivated_account_can_still_be_allocated(): void
     {
         $administrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
         $driver = $this->createDriver('Inactive', 'Driver', 'ACCOUNT-ALLOC-003');
@@ -69,10 +68,9 @@ class DriverAccountAllocationTest extends TestCase
                 'vehicle_id' => $vehicle->id,
                 'driver_id' => $driver->id,
             ])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('driver_id');
+            ->assertCreated();
 
-        $this->assertDatabaseMissing('trips', ['vehicle_request_id' => $vehicleRequest->id]);
+        $this->assertDatabaseHas('trips', ['vehicle_request_id' => $vehicleRequest->id]);
     }
 
     public function test_driver_account_cannot_be_deactivated_until_scheduled_trips_are_reassigned(): void

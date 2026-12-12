@@ -9,10 +9,10 @@ use Illuminate\Http\JsonResponse;
 
 /**
  * GET /api/notifications/summary
- * The four numbers shown on the sidebar. Administrators only (route middleware).
+ * The three numbers shown on the sidebar for motorpool roles (route middleware).
  *
- * This is one small call that only counts rows. Before, the frontend loaded four full lists
- * (requests, maintenance, approved requests, date changes) on every page change just to count them.
+ * This is one small call that only counts rows. Before, the frontend loaded three full lists
+ * (requests, maintenance, date changes) on every page change just to count them.
  */
 class NotificationSummaryController extends Controller
 {
@@ -24,10 +24,6 @@ class NotificationSummaryController extends Controller
                 'pending_requests' => VehicleRequest::where('status', 'pending')->count(),
                 // Maintenance records that are in progress.
                 'open_maintenance' => VehicleMaintenance::where('status', 'in_progress')->count(),
-                // Pending or approved requests that do not yet have a trip.
-                'needs_allocation' => VehicleRequest::whereIn('status', ['pending', 'approved'])
-                    ->whereDoesntHave('trip')
-                    ->count(),
                 // Faculty requests to change the date of a trip.
                 'pending_date_changes' => RescheduleRequest::where('status', 'pending')->count(),
             ],

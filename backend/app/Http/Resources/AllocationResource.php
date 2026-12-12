@@ -33,8 +33,6 @@ class AllocationResource extends JsonResource
                     \App\Http\Resources\TripResource::driverStatus($trip),
                     array_flip(['driver_status', 'free_until', 'next_statuses'])
                 ) : []),
-                // Shared ride: shareable flag, route, seats left and riders.
-                ...($trip ? \App\Http\Resources\TripResource::sharing($trip) : []),
             ],
             'vehicle_request' => [
                 'id' => $vehicleRequest?->id,

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import api, { errorMessage, unwrap, validationErrors } from '@/lib/api'
-import { formatDateRange, formatTime } from '@/lib/format'
+import { formatDateRange, formatTime, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import {
   availabilityOptions,
   conflictOf,
@@ -14,14 +14,13 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
-import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import ConflictModal from '@/components/allocations/ConflictModal.vue'
 
 // Assigns a vehicle and driver to a request; approval is optional for existing Admin workflows.
 // The modal is open when `request` is set. `done` is sent after it was saved.
 // The request is approved only when the administrator saves.
 // If the window is closed without saving, the request stays pending.
-// Vehicles and drivers that are not available on the trip dates cannot be picked.
+// Vehicles and drivers that are unavailable during the trip cannot be picked.
 const props = defineProps({
   request: { type: Object, default: null },
   approveRequest: { type: Boolean, default: true },
@@ -40,70 +39,49 @@ const vehicleItems = ref([])
 const driverItems = ref([])
 const conflicts = ref([])
 
-// "Own vehicle" assigns a vehicle and driver; "Join a shared ride" adds the request to a shareable
-// trip going the same way on the same day (seats permitting).
-const mode = ref('own')
-const sharedRides = ref([])
-const loadingShared = ref(false)
-const shared = reactive({ trip_id: '', route_stop_id: '', leg: '' })
-
-const LEG_LABELS = { both: 'Going and return', going: 'Going only', return: 'Return only' }
-const modeOptions = computed(() => [
-  { value: 'own', label: 'Own vehicle' },
-  { value: 'shared', label: `Join a shared ride${sharedRides.value.length ? ` (${sharedRides.value.length})` : ''}` },
-])
-const selectedRide = computed(() => sharedRides.value.find((ride) => ride.trip_id === shared.trip_id) ?? null)
-const stopOptions = computed(() =>
-  (selectedRide.value?.stops ?? []).map((stop) => ({
-    value: stop.id,
-    label: `${stop.stop_order}. ${stop.name}${stop.id === selectedRide.value.suggested_stop_id ? ' (matches the destination)' : ''}`,
-  })),
+const passengerCount = computed(() =>
+  props.request?.passenger_count ?? props.request?.number_of_passengers,
 )
-const legOptions = computed(() =>
-  (selectedRide.value?.available_legs ?? []).map((leg) => ({ value: leg, label: LEG_LABELS[leg] ?? leg })),
+const vehicleOptions = computed(() =>
+  vehicleAvailabilityOptions(vehicleItems.value, passengerCount.value),
 )
-
-function pickRide(ride) {
-  shared.trip_id = ride.trip_id
-  shared.route_stop_id = ride.suggested_stop_id ?? ''
-  shared.leg = ride.available_legs[0] ?? ''
-}
-
-async function loadSharedRides() {
-  const request = props.request
-  if (!request) return
-  loadingShared.value = true
-  try {
-    sharedRides.value = unwrap(await api.get(`/vehicle-requests/${request.id}/shared-rides`))
-  } catch {
-    sharedRides.value = []
-  } finally {
-    loadingShared.value = false
-  }
-}
-
-function seatsText(value) {
-  return value === null || value === undefined ? '—' : String(value)
-}
-
-const vehicleOptions = computed(() => vehicleAvailabilityOptions(vehicleItems.value))
-const driverOptions = computed(() => availabilityOptions(driverItems.value))
+const selectedVehicle = computed(() =>
+  vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id)),
+)
+const driverOptions = computed(() => availabilityOptions(driverItems.value, selectedVehicle.value))
 const capacityWarning = computed(() => {
   const vehicle = vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id))
-  const passengerCount = props.request?.passenger_count ?? props.request?.number_of_passengers
-  return seatingCapacityWarning(passengerCount, vehicle?.capacity)
+  return seatingCapacityWarning(
+    passengerCount.value,
+    vehicle?.capacity,
+    vehicle?.shared_trip?.remaining_seats,
+  )
 })
 
 function placeholderFor(items, noun) {
   if (loadingOptions.value) return 'Checking availability...'
-  if (items.length && items.every((item) => item.available === false)) {
+  if (items.length && items.every((item) => item.available === false || item.disabled)) {
     return `No ${noun} is available on these dates`
   }
   return `Select ${noun}`
 }
 
 const vehiclePlaceholder = computed(() => placeholderFor(vehicleItems.value, 'vehicle'))
-const driverPlaceholder = computed(() => placeholderFor(driverItems.value, 'driver'))
+const driverPlaceholder = computed(() => placeholderFor(driverOptions.value, 'driver'))
+
+watch(
+  () => form.vehicle_id,
+  (id) => {
+    const vehicle = vehicleItems.value.find((item) => String(item.id) === String(id))
+    if (vehicle?.shared_trip) {
+      form.driver_id = String(vehicle.shared_trip.driver_id)
+      return
+    }
+
+    const currentDriver = driverItems.value.find((item) => String(item.id) === String(form.driver_id))
+    if (currentDriver?.shared_trip) form.driver_id = ''
+  },
+)
 
 // Load the vehicles and drivers for the dates of this request.
 async function loadOptions() {
@@ -119,7 +97,9 @@ async function loadOptions() {
           end_date: request.trip_end_date || request.trip_date,
           start_time: String(request.departure_time || '').slice(0, 5),
           end_time: String(request.return_time || request.estimated_return_time || '').slice(0, 5),
-          passengers: request.passenger_count || request.number_of_passengers || undefined,
+          trip_type: request.trip_type,
+          destination: request.destination,
+          passengers: passengerCount.value,
         },
       }),
     )
@@ -142,13 +122,8 @@ watch(
     conflicts.value = []
     vehicleItems.value = []
     driverItems.value = []
-    mode.value = 'own'
-    sharedRides.value = []
-    Object.assign(shared, { trip_id: '', route_stop_id: '', leg: '' })
-
     if (request) {
       loadOptions()
-      loadSharedRides()
     }
   },
 )
@@ -156,8 +131,6 @@ watch(
 async function save() {
   errors.value = {}
   formError.value = ''
-  if (mode.value === 'shared') return saveShared()
-
   const problems = {}
   if (!form.vehicle_id) problems.vehicle_id = 'Please select a vehicle.'
   if (!form.driver_id) problems.driver_id = 'Please select a driver.'
@@ -198,35 +171,6 @@ async function save() {
   }
 }
 
-// Adds the request to the chosen shared trip; a pending request is approved in the same step.
-async function saveShared() {
-  const problems = {}
-  if (!shared.trip_id) problems.trip_id = 'Choose a shared trip.'
-  if (!shared.route_stop_id) problems.route_stop_id = 'Choose where the passengers get off.'
-  if (!shared.leg) problems.leg = 'Choose which leg they ride.'
-  if (Object.keys(problems).length) {
-    errors.value = problems
-    return
-  }
-
-  saving.value = true
-  try {
-    await api.post(`/trips/${shared.trip_id}/riders`, {
-      vehicle_request_id: props.request.id,
-      route_stop_id: Number(shared.route_stop_id),
-      leg: shared.leg,
-    })
-    notifications.refresh()
-    emit('done')
-  } catch (error) {
-    errors.value = validationErrors(error)
-    formError.value = errors.value.trip_id ?? errors.value.vehicle_request_id
-      ?? (Object.keys(errors.value).length ? '' : errorMessage(error, 'Unable to add the request to the shared trip.'))
-  } finally {
-    saving.value = false
-  }
-}
-
 // After a conflict, clear the choices that caused it and load the lists again.
 function closeConflict() {
   if (conflicts.value.some((item) => item.type === 'driver')) form.driver_id = ''
@@ -247,8 +191,8 @@ function closeConflict() {
       <div class="rounded-card bg-surface p-3 text-small">
         <p class="font-medium text-ink">{{ formatDateRange(request.trip_date, request.trip_end_date) }}</p>
         <p class="mt-1 text-ink-muted">
-          Departure {{ formatTime(request.departure_time) }} ·
-          {{ passengerText(request.number_of_passengers) }}
+          {{ TRIP_TYPE_DESCRIPTIONS[request.trip_type] || 'Trip type not specified' }} ·
+          {{ passengerText(request.number_of_passengers) }} · Departure {{ formatTime(request.departure_time) }}
         </p>
       </div>
 
@@ -261,61 +205,11 @@ function closeConflict() {
         </template>
       </p>
 
-      <SegmentedControl v-model="mode" :options="modeOptions" label="How this request travels" />
-
-      <template v-if="mode === 'shared'">
-        <p v-if="loadingShared" class="text-small text-ink-muted">Looking for shared trips...</p>
-        <p v-else-if="!sharedRides.length" class="rounded-card bg-surface p-3 text-small text-ink-muted">
-          No shareable trip with free seats covers this date. Trips are marked shareable on the Allocations page.
-        </p>
-        <ul v-else class="flex max-h-64 flex-col gap-2 overflow-y-auto">
-          <li v-for="ride in sharedRides" :key="ride.trip_id">
-            <button
-              type="button"
-              class="w-full rounded-card border p-3 text-left text-small transition"
-              :class="shared.trip_id === ride.trip_id ? 'border-primary bg-primary-50' : 'border-line hover:bg-neutral-50'"
-              @click="pickRide(ride)"
-            >
-              <span class="block font-medium text-ink">{{ ride.route }} → {{ ride.farthest_stop }}</span>
-              <span class="block text-ink-muted">
-                Trip #{{ ride.trip_id }} · {{ ride.requester }} · {{ formatDateRange(ride.trip_date, ride.trip_end_date) }}
-                · leaves {{ formatTime(ride.departure_time) }}
-              </span>
-              <span class="block text-ink-muted">
-                {{ ride.vehicle }} · {{ ride.driver }} · seats left: {{ seatsText(ride.seats_left.going) }} going,
-                {{ seatsText(ride.seats_left.return) }} return
-                <template v-if="ride.back_on_campus"> · driver is back on campus (pickup run)</template>
-              </span>
-            </button>
-          </li>
-        </ul>
-        <p v-if="errors.trip_id" class="text-small text-red-700">{{ errors.trip_id }}</p>
-
-        <template v-if="selectedRide">
-          <BaseSelect
-            v-model="shared.route_stop_id"
-            label="Passengers get off at"
-            :options="stopOptions"
-            placeholder="Select stop"
-            :error="errors.route_stop_id"
-            required
-          />
-          <BaseSelect
-            v-model="shared.leg"
-            label="Rides"
-            :options="legOptions"
-            placeholder="Select leg"
-            :error="errors.leg"
-            required
-          />
-        </template>
-      </template>
-
-      <template v-else>
       <BaseSelect
         v-model="form.vehicle_id"
         label="Vehicle"
         :options="vehicleOptions"
+        rich-options
         :placeholder="vehiclePlaceholder"
         :error="errors.vehicle_id"
         required
@@ -333,14 +227,12 @@ function closeConflict() {
         v-model="form.driver_id"
         label="Driver"
         :options="driverOptions"
+        rich-options
         :placeholder="driverPlaceholder"
         :error="errors.driver_id"
         required
       />
-      </template>
-
       <BaseTextarea
-        v-if="mode === 'own'"
         v-model="form.notes"
         label="Notes"
         placeholder="Notes (optional)"
@@ -354,9 +246,8 @@ function closeConflict() {
 
     <template #footer>
       <BaseButton variant="outline" @click="emit('close')">Cancel</BaseButton>
-      <BaseButton :loading="saving" :disabled="mode === 'own' ? loadingOptions : !selectedRide" @click="save">
-        <template v-if="mode === 'shared'">{{ approveRequest ? 'Approve and add to trip' : 'Add to shared trip' }}</template>
-        <template v-else>{{ approveRequest ? 'Approve and assign' : 'Allocate trip' }}</template>
+      <BaseButton :loading="saving" :disabled="loadingOptions" @click="save">
+        {{ approveRequest ? 'Approve and assign' : 'Allocate trip' }}
       </BaseButton>
     </template>
   </BaseModal>

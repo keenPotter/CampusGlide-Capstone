@@ -19,30 +19,10 @@ class VehicleRequestResource extends JsonResource
                 ->latest('id')
                 ->first();
         }
-        // A request riding along on another request's shared trip has no trip of its own.
-        $ride = $this->relationLoaded('ride') ? $this->ride : null;
-        $rideTrip = $ride?->trip;
-
         return [
             'id' => $this->id,
             'status' => $this->status,
-            'trip_status' => $trip?->trip_status ?? $rideTrip?->trip_status,
-            'shared_ride' => $ride ? [
-                'id' => $ride->id,
-                'trip_id' => $ride->trip_id,
-                'trip_status' => $rideTrip?->trip_status,
-                'trip_date' => $rideTrip?->trip_date?->toDateString(),
-                'departure_time' => $rideTrip?->departure_time,
-                'estimated_return_time' => $rideTrip?->estimated_return_time,
-                'stop' => $ride->relationLoaded('routeStop') ? $ride->routeStop?->name : null,
-                'leg' => $ride->leg,
-                'leg_label' => \App\Models\TripRider::LEG_LABELS[$ride->leg] ?? $ride->leg,
-                'vehicle' => $rideTrip?->relationLoaded('vehicle') && $rideTrip->vehicle
-                    ? "{$rideTrip->vehicle->vehicle_model} ({$rideTrip->vehicle->plate_number})"
-                    : null,
-                'driver' => $rideTrip?->relationLoaded('driver') ? $rideTrip->driver?->full_name : null,
-                'driver_contact' => $rideTrip?->relationLoaded('driver') ? $rideTrip->driver?->contact_number : null,
-            ] : null,
+            'trip_status' => $trip?->trip_status,
             'booking_source' => $this->booking_source ?? VehicleRequest::SOURCE_ONLINE,
             'requester_name' => $this->requester_name ?: $this->requester?->full_name,
             'requester_department' => $this->requester_department,
