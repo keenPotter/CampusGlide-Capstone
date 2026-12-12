@@ -65,7 +65,6 @@ const navigation = computed(() => {
         name: 'Allocations',
         to: { name: 'allocations' },
         icon: 'car',
-        badge: notifications.needsAllocation,
       },
       { name: 'Trip Schedule', to: { name: 'tripSchedule' }, icon: 'calendar' },
     )

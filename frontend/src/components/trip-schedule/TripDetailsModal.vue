@@ -78,25 +78,6 @@ defineEmits(['close', 'select-trip', 'status-updated'])
         </div>
       </dl>
 
-      <!-- Shared ride: the stops the driver makes and who rides along. -->
-      <div v-if="trip.sharing?.is_shareable" class="mt-4 rounded-card border border-line p-3 text-small">
-        <p class="font-semibold text-ink">Shared ride · {{ trip.sharing.route }} → {{ trip.sharing.farthest_stop }}</p>
-        <p class="mt-1 text-ink-muted">
-          Seats left: {{ trip.sharing.seats_left?.going ?? '—' }} going, {{ trip.sharing.seats_left?.return ?? '—' }} on the return
-        </p>
-        <ul v-if="trip.sharing.riders?.length" class="mt-2 flex flex-col gap-1">
-          <li
-            v-for="rider in trip.sharing.riders"
-            :key="rider.id"
-            class="rounded-card px-2 py-1"
-            :class="rider.requester_id === auth.user?.id ? 'bg-primary-50 text-primary-800' : 'bg-surface text-ink'"
-          >
-            <strong>{{ rider.stop }}</strong> · {{ rider.requester }}
-            <template v-if="rider.requester_id === auth.user?.id"> (your request)</template>
-            · {{ rider.number_of_passengers }} pax · {{ rider.leg_label }}
-          </li>
-        </ul>
-      </div>
 
       <DriverStatusPanel
         v-if="['scheduled', 'in_progress', 'completed'].includes(trip.trip_status)"

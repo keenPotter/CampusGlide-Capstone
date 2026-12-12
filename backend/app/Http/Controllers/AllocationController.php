@@ -122,16 +122,15 @@ class AllocationController extends Controller
     /**
      * GET /api/allocation-options
      * Fills the allocation page's vehicle and driver choices (route middleware).
-     * - vehicles and drivers: usable vehicles and active driver profiles without
-     *   a deactivated Driver account, each with availability for the chosen dates
+     * - vehicles and drivers: every fleet vehicle and driver profile
+     * - active maintenance and admin-set unavailable periods block the selected dates
+     * - inclusive trips may be reused, and exclusive trips may be shared until vehicle capacity is reached
      *
      * Query params (all optional):
      *   ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD  the dates to check (default: today)
-     *   ?start_time=HH:MM&end_time=HH:MM            the trip's times; only trips overlapping them block
-     *   ?ignore_trip_id=5                           the trip being reassigned, so it does not block itself
-     *   ?passengers=12                              vehicles with fewer seats are marked unavailable
-     *
-     * The conflict check still runs again on save, in case someone else booked in the meantime.
+     *   ?start_time=HH:MM&end_time=HH:MM            trip times for checking overlapping assignments
+     *   ?ignore_trip_id=5                            the trip being reassigned, so it does not block itself
+     *   ?trip_type=exclusive&destination=...&passengers=2  context for matching an exclusive trip
      */
     public function options(Request $request): JsonResponse
     {
@@ -143,72 +142,71 @@ class AllocationController extends Controller
         $start = $request->query('start_date') ?: now()->toDateString();
         $end = $request->query('end_date') ?: $start;
         $endTimeRules = ['nullable', 'date_format:H:i'];
-        if ($end === $start) {
+        if ($end === $start && $request->filled('start_time')) {
             $endTimeRules[] = 'after:start_time';
         }
-
         $request->validate([
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'start_time' => ['nullable', 'date_format:H:i'],
             'end_time' => $endTimeRules,
             'ignore_trip_id' => ['nullable', 'integer'],
+            'trip_type' => ['nullable', 'in:inclusive,exclusive'],
+            'destination' => ['nullable', 'string', 'max:255'],
             'passengers' => ['nullable', 'integer', 'min:1'],
         ]);
-
-        $ignore = $request->filled('ignore_trip_id') ? (int) $request->query('ignore_trip_id') : null;
-        $passengers = $request->filled('passengers') ? (int) $request->query('passengers') : null;
 
         $availability = $this->allocations->availability(
             $start,
             $end,
-            $ignore,
-            $request->query('start_time'),
-            $request->query('end_time')
+            $request->filled('start_time') ? (string) $request->query('start_time') : null,
+            $request->filled('end_time') ? (string) $request->query('end_time') : null,
+            $request->filled('ignore_trip_id') ? (int) $request->query('ignore_trip_id') : null,
+            $request->query('trip_type'),
+            $request->query('destination'),
+            $request->filled('passengers') ? (int) $request->query('passengers') : null
         );
         $unavailable = $availability['unavailable'];
+        $sharedTrips = $availability['shared_trips'];
+        $availableNotes = $availability['available_notes'];
+        $allocationCounts = $availability['allocation_counts'];
+        $activeTrips = $availability['active_trips'];
 
-        $vehicles = Vehicle::where('is_active', true)
-            ->where('status', 'available')
+        $vehicles = Vehicle::query()
             ->orderBy('plate_number')
             ->get()
-            ->map(function (Vehicle $v) use ($unavailable, $availability, $passengers) {
+            ->map(function (Vehicle $v) use ($unavailable, $sharedTrips, $availableNotes, $allocationCounts, $activeTrips) {
                 $reason = $unavailable['vehicles'][$v->id] ?? null;
 
-                if (! $reason && $passengers && $v->capacity && $passengers > (int) $v->capacity) {
-                    $reason = "Seats {$v->capacity}, request has {$passengers} passengers";
-                }
-
-                return AllocationService::vehicleOption(
-                    $v,
-                    $reason,
-                    $availability['scheduled_trips']['vehicles'][$v->id] ?? []
-                );
+                return [
+                    ...AllocationService::vehicleOption(
+                        $v,
+                        $reason,
+                        $sharedTrips['vehicles'][$v->id] ?? null,
+                        $availableNotes['vehicles'][$v->id] ?? null
+                    ),
+                    'allocation_count' => $allocationCounts['vehicles'][$v->id] ?? 0,
+                    'active_trip' => $activeTrips['vehicles'][$v->id] ?? null,
+                ];
             })
             ->values();
 
-        // Drivers with an active Driver account.
-        $drivers = Driver::active()
+        // Inclusive trips may be reused; exclusive trips require remaining vehicle capacity.
+        $drivers = Driver::query()
             ->with('user')
             ->orderByName()
             ->get()
-            ->map(function (Driver $d) use ($unavailable, $availability, $end) {
-                $reason = $unavailable['drivers'][$d->id] ?? null;
-
-                // Marked unavailable by hand (for example on leave); trips do not set this flag.
-                if (! $reason && ! $d->is_available) {
-                    $reason = 'Marked unavailable';
-                }
-
-                if (! $reason && $d->license_expiry_date && $d->license_expiry_date->toDateString() < $end) {
-                    $reason = 'License expires before the trip date';
-                }
-
-                return AllocationService::driverOption(
-                    $d,
-                    $reason,
-                    $availability['scheduled_trips']['drivers'][$d->id] ?? []
-                );
+            ->map(function (Driver $d) use ($unavailable, $sharedTrips, $availableNotes, $allocationCounts, $activeTrips) {
+                return [
+                    ...AllocationService::driverOption(
+                        $d,
+                        $unavailable['drivers'][$d->id] ?? null,
+                        $sharedTrips['drivers'][$d->id] ?? null,
+                        $availableNotes['drivers'][$d->id] ?? null
+                    ),
+                    'allocation_count' => $allocationCounts['drivers'][$d->id] ?? 0,
+                    'active_trip' => $activeTrips['drivers'][$d->id] ?? null,
+                ];
             })
             ->values();
 
@@ -333,7 +331,7 @@ class AllocationController extends Controller
                     'handled_at' => now(),
                 ]);
             }
-            // Vehicle and driver availability is read from active trips, so nothing else is updated.
+            // Trip assignments do not change the separate manual availability periods.
         });
 
         return new AllocationResource($allocation->fresh(self::WITH));

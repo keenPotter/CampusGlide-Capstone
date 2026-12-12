@@ -151,10 +151,7 @@ class TripController extends Controller
             abort_unless($user->driver?->is_active, 403, 'The linked driver profile is inactive or unavailable.');
             $query->where('driver_id', $user->driver_id ?? 0);
         } else {
-            // Their own trips, and shared trips their requests ride along on.
-            $query->where(fn ($own) => $own
-                ->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $user->id))
-                ->orWhereHas('riders.vehicleRequest', fn ($query) => $query->where('requester_id', $user->id)));
+            $query->whereHas('vehicleRequest', fn ($query) => $query->where('requester_id', $user->id));
         }
 
         if ($request->filled('status')) {

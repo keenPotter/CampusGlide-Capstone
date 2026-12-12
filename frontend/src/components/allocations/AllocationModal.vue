@@ -1,10 +1,11 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import api, { errorMessage, unwrap, validationErrors } from '@/lib/api'
-import { todayIso } from '@/lib/format'
+import { formatDateRange, formatTime, todayIso, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
 import {
   availabilityOptions,
   conflictOf,
+  passengerText,
   seatingCapacityWarning,
   shiftedRange,
   vehicleAvailabilityOptions,
@@ -21,8 +22,8 @@ import ConflictModal from '@/components/allocations/ConflictModal.vue'
 // The window shows the vehicle, driver and date with their current values,
 // so the administrator changes only what is needed.
 // A reason is required only when the date is changed. The date is locked unless the trip is scheduled.
-// The vehicle and driver lists come from the backend and are checked for the trip dates.
-// When the date changes, the lists are loaded again for the new dates.
+// The vehicle and driver lists are checked against the trip dates and times.
+// When the schedule changes, the lists are loaded again for the new interval.
 const props = defineProps({
   open: { type: Boolean, default: false },
   allocation: { type: Object, default: null },
@@ -67,41 +68,44 @@ const dateChanged = computed(
   () => Boolean(props.allocation) && !dateLocked.value && Boolean(form.trip_date) && form.trip_date !== currentDate.value,
 )
 
-const requestOptions = computed(() => {
-  const vehicleRequest = props.allocation?.vehicle_request
-  if (!vehicleRequest) return []
-
-  return [
-    {
-      value: vehicleRequest.id,
-      label: `#${vehicleRequest.id} · ${props.allocation.trip?.destination ?? ''}`,
-    },
-  ]
-})
+const passengerCount = computed(() =>
+  props.allocation?.vehicle_request?.passenger_count
+    ?? props.allocation?.vehicle_request?.number_of_passengers,
+)
 
 // The current vehicle or driver is always in the list.
 const vehicleOptions = computed(() => {
-  const options = vehicleAvailabilityOptions(vehicleItems.value)
+  const options = vehicleAvailabilityOptions(vehicleItems.value, passengerCount.value)
   const current = props.allocation?.vehicle
 
-  if (current?.id && !options.some((item) => item.value === current.id)) {
-    options.unshift(...vehicleAvailabilityOptions([{ ...current, available: true }]))
+  if (
+    current?.id
+    && !selectedVehicle.value?.shared_trip
+    && !options.some((item) => item.value === current.id)
+  ) {
+    options.unshift(...vehicleAvailabilityOptions([{ ...current, available: true }], passengerCount.value))
   }
 
   return options
 })
 
+const selectedVehicle = computed(() =>
+  vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id)),
+)
+
 const capacityWarning = computed(() => {
   const vehicle = vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id))
     ?? props.allocation?.vehicle
-  const passengerCount = props.allocation?.vehicle_request?.passenger_count
-    ?? props.allocation?.vehicle_request?.number_of_passengers
 
-  return seatingCapacityWarning(passengerCount, vehicle?.capacity)
+  return seatingCapacityWarning(
+    passengerCount.value,
+    vehicle?.capacity,
+    vehicle?.shared_trip?.remaining_seats,
+  )
 })
 
 const driverOptions = computed(() => {
-  const options = availabilityOptions(driverItems.value)
+  const options = availabilityOptions(driverItems.value, selectedVehicle.value)
   const current = props.allocation?.driver
 
   if (current?.id && !options.some((item) => item.value === current.id)) {
@@ -111,12 +115,25 @@ const driverOptions = computed(() => {
   return options
 })
 
+watch(
+  () => form.vehicle_id,
+  (id) => {
+    const vehicle = vehicleItems.value.find((item) => String(item.id) === String(id))
+    if (vehicle?.shared_trip) {
+      form.driver_id = String(vehicle.shared_trip.driver_id)
+      return
+    }
+
+    const currentDriver = driverItems.value.find((item) => String(item.id) === String(form.driver_id))
+    if (currentDriver?.shared_trip) form.driver_id = ''
+  },
+)
+
 const conflictHint = computed(() =>
   dateChanged.value ? 'Please choose another date, vehicle or driver.' : '',
 )
 
-// Loads the vehicles and drivers with their availability for the trip dates.
-// This trip is ignored, so it does not block its own vehicle and driver.
+// Loads vehicles and drivers with maintenance, admin-set blocks, and trip-time conflicts.
 async function loadOptions() {
   const current = props.allocation
   if (!current?.trip?.id) return
@@ -131,15 +148,25 @@ async function loadOptions() {
         params: {
           start_date: range.start,
           end_date: range.end,
-          start_time: String(current.trip.departure_time || '').slice(0, 5),
-          end_time: String(current.trip.estimated_return_time || '').slice(0, 5),
+          start_time: String(current.trip.departure_time || '').slice(0, 5) || undefined,
+          end_time: String(current.trip.estimated_return_time || '').slice(0, 5) || undefined,
           ignore_trip_id: current.trip.id,
-          passengers: current.vehicle_request?.number_of_passengers || undefined,
+          trip_type: current.vehicle_request?.trip_type,
+          destination: current.trip.destination || current.vehicle_request?.destination,
+          passengers: passengerCount.value,
         },
       }),
     )
     vehicleItems.value = data.vehicles
     driverItems.value = data.drivers
+
+    const selected = vehicleItems.value.find((item) => String(item.id) === String(form.vehicle_id))
+    if (selected?.shared_trip) {
+      form.driver_id = String(selected.shared_trip.driver_id)
+    } else {
+      const currentDriver = driverItems.value.find((item) => String(item.id) === String(form.driver_id))
+      if (currentDriver?.shared_trip) form.driver_id = ''
+    }
 
     // A choice that is no longer available on the new dates is cleared.
     const blocked = (items, id) => items.some((item) => String(item.id) === String(id) && item.available === false)
@@ -249,12 +276,19 @@ function closeConflict() {
 <template>
   <BaseModal :open="open" :title="title" @close="emit('close')">
     <div class="flex flex-col gap-4">
-      <BaseSelect
-        :model-value="allocation?.vehicle_request?.id ?? ''"
-        label="Approved vehicle request"
-        :options="requestOptions"
-        disabled
-      />
+      <div v-if="allocation" class="rounded-card bg-surface p-3 text-small">
+        <p class="font-medium text-ink">
+          Request #{{ allocation.vehicle_request?.id }} · {{ allocation.trip?.destination || 'Destination not specified' }}
+        </p>
+        <p class="mt-1 text-ink-muted">
+          {{ TRIP_TYPE_DESCRIPTIONS[allocation.vehicle_request?.trip_type] || 'Trip type not specified' }} ·
+          {{ passengerText(allocation.vehicle_request?.number_of_passengers) }}
+        </p>
+        <p class="mt-1 text-ink-muted">
+          {{ formatDateRange(allocation.trip?.trip_date, allocation.trip?.trip_end_date) }} ·
+          Departure {{ formatTime(allocation.trip?.departure_time) }}
+        </p>
+      </div>
 
       <BaseSelect
         v-model="form.vehicle_id"

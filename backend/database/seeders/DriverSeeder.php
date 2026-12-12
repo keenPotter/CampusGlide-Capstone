@@ -12,8 +12,6 @@ use Illuminate\Support\Facades\Hash;
  * license details, the address and the on-leave flag. Admins pick the profiles when scheduling
  * trips; the Super Admin manages them on the Users page.
  * - Whether a driver is on a trip is read from their trips, not stored here.
- * - Driver 3's license expires in 20 days. Trips after that date show "License expires before the trip date".
- * - Driver 5 was marked unavailable by hand (on leave). This shows "Marked unavailable".
  */
 class DriverSeeder extends Seeder
 {

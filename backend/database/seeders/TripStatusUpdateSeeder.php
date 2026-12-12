@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
  *  - Request 5 (week-long, in progress): departed → arrived → staying with the passengers.
  *  - Request 6 (week-long, in progress): the driver dropped the passengers off yesterday, went back to
  *    campus and fetches them today at 15:00. Until then the Isuzu D-Max and its driver are free for
- *    other trips, and riders can join the drive out (see RideSharingSeeder).
+ *    other trips.
  */
 class TripStatusUpdateSeeder extends Seeder
 {

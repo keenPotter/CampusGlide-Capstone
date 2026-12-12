@@ -20,8 +20,6 @@ class Trip extends Model
         'vehicle_request_id',
         'vehicle_id',
         'driver_id',
-        'is_shareable',
-        'route_stop_id',
         'trip_date',
         'departure_time',
         'estimated_return_time',
@@ -38,7 +36,6 @@ class Trip extends Model
     {
         return [
             'trip_date' => 'date:Y-m-d',
-            'is_shareable' => 'boolean',
         ];
     }
 
@@ -149,80 +146,5 @@ class Trip extends Model
         $latest = $this->latestStatusUpdate;
 
         return $latest?->status === TripStatusUpdate::BACK_ON_CAMPUS ? $latest->recorded_at : null;
-    }
-    /* ================= SHARED RIDES ================= */
-
-    /** The farthest stop of a shareable trip (its route is the stop's route). */
-    public function routeStop()
-    {
-        return $this->belongsTo(RouteStop::class);
-    }
-
-    /** Requests riding along on this trip. */
-    public function riders()
-    {
-        return $this->hasMany(TripRider::class)->orderBy('id');
-    }
-
-    /** The last day of the trip (the end date is kept on the vehicle request). */
-    public function endDate(): string
-    {
-        return ($this->vehicleRequest?->trip_end_date ?? $this->trip_date)->toDateString();
-    }
-
-    /**
-     * Seats taken on each leg: the trip's own passengers plus the riders of that leg.
-     *
-     * While the driver is back on campus mid-trip, the "going" leg is the drive out to fetch the
-     * passengers: the trip's own passengers are not on board, so only riders added since the
-     * driver came back count on it.
-     *
-     * @return array{going: int, return: int}
-     */
-    public function seatLoads(): array
-    {
-        $own = (int) $this->vehicleRequest?->number_of_passengers;
-        $backAt = $this->relationLoaded('latestStatusUpdate') ? $this->backOnCampusAt() : null;
-        $riders = $this->relationLoaded('riders')
-            ? $this->riders->loadMissing('vehicleRequest')
-            : $this->riders()->with('vehicleRequest')->get();
-
-        $going = $backAt
-            ? $riders->filter(fn (TripRider $r) => $r->ridesGoing() && $r->created_at?->gte($backAt))
-            : $riders->filter(fn (TripRider $r) => $r->ridesGoing());
-        $return = $riders->filter(fn (TripRider $r) => $r->ridesReturn());
-
-        $sum = fn ($list) => (int) $list->sum(fn (TripRider $r) => (int) $r->vehicleRequest?->number_of_passengers);
-
-        return [
-            'going' => ($backAt ? 0 : $own) + $sum($going),
-            'return' => $own + $sum($return),
-        ];
-    }
-
-    /** @return array{going: ?int, return: ?int} seats left on each leg, or null when the capacity is unknown */
-    public function seatsLeft(): array
-    {
-        $capacity = $this->vehicle?->capacity;
-        $loads = $this->seatLoads();
-
-        return [
-            'going' => $capacity ? max(0, (int) $capacity - $loads['going']) : null,
-            'return' => $capacity ? max(0, (int) $capacity - $loads['return']) : null,
-        ];
-    }
-
-    /**
-     * Riders can join a shareable trip before it leaves, or while its driver is back on campus
-     * mid-trip (they ride the drive out to fetch the passengers, and the return).
-     */
-    public function acceptsRiders(): bool
-    {
-        if (! $this->is_shareable || ! $this->route_stop_id) {
-            return false;
-        }
-
-        return $this->trip_status === 'scheduled'
-            || ($this->trip_status === 'in_progress' && $this->backOnCampusAt() !== null);
     }
 }

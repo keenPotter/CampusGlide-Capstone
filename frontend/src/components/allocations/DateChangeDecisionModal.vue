@@ -35,10 +35,30 @@ let optionsRequest = 0
 const isApprove = computed(() => action.value === 'approve')
 const isDisapprove = computed(() => action.value === 'disapprove')
 const changes = computed(() => (props.item ? tripModificationChanges(props.item) : []))
-const vehicleOptions = computed(() => vehicleAvailabilityOptions(vehicleItems.value))
-const driverOptions = computed(() => availabilityOptions(driverItems.value))
-const availableVehicles = computed(() => vehicleItems.value.filter((vehicle) => vehicle.available))
-const availableDrivers = computed(() => driverItems.value.filter((driver) => driver.available))
+const passengerCount = computed(() =>
+  props.item?.new_number_of_passengers
+    ?? props.item?.old_number_of_passengers
+    ?? props.item?.trip?.vehicle_request?.number_of_passengers,
+)
+const vehicleOptions = computed(() =>
+  vehicleAvailabilityOptions(vehicleItems.value, passengerCount.value),
+)
+const selectedVehicle = computed(() =>
+  vehicleItems.value.find((vehicle) => String(vehicle.id) === String(vehicleId.value)),
+)
+const driverOptions = computed(() => availabilityOptions(driverItems.value, selectedVehicle.value))
+const availableVehicles = computed(() =>
+  vehicleItems.value.filter((vehicle) =>
+    !vehicleAvailabilityOptions([vehicle], passengerCount.value)[0].disabled,
+  ),
+)
+const availableDrivers = computed(() => {
+  const enabledIds = new Set(
+    driverOptions.value.filter((option) => !option.disabled).map((option) => String(option.value)),
+  )
+
+  return driverItems.value.filter((driver) => enabledIds.has(String(driver.id)))
+})
 const currentVehicleOption = computed(() => {
   const id = props.item?.trip?.vehicle?.id
   return vehicleItems.value.find((vehicle) => String(vehicle.id) === String(id))
@@ -48,7 +68,9 @@ const currentDriverOption = computed(() => {
   return driverItems.value.find((driver) => String(driver.id) === String(id))
 })
 const currentVehicleUnavailable = computed(() =>
-  !loadingOptions.value && !optionsError.value && currentVehicleOption.value?.available !== true,
+  !loadingOptions.value
+  && !optionsError.value
+  && !availableVehicles.value.some((vehicle) => String(vehicle.id) === String(currentVehicleOption.value?.id)),
 )
 const currentDriverUnavailable = computed(() =>
   !loadingOptions.value && !optionsError.value && currentDriverOption.value?.available !== true,
@@ -59,6 +81,17 @@ const canApprove = computed(() =>
   && availableVehicles.value.some((vehicle) => String(vehicle.id) === vehicleId.value)
   && availableDrivers.value.some((driver) => String(driver.id) === driverId.value),
 )
+
+watch(vehicleId, (id) => {
+  const vehicle = vehicleItems.value.find((item) => String(item.id) === String(id))
+  if (vehicle?.shared_trip) {
+    driverId.value = String(vehicle.shared_trip.driver_id)
+    return
+  }
+
+  const currentDriver = driverItems.value.find((item) => String(item.id) === String(driverId.value))
+  if (currentDriver?.shared_trip) driverId.value = ''
+})
 
 watch(() => props.item, () => {
   action.value = ''
@@ -95,7 +128,7 @@ async function loadOptions(item, request) {
   const endDate = item.new_trip_end_date || shifted.end
   const startTime = String(item.new_departure_time ?? trip.departure_time ?? '').slice(0, 5)
   const endTime = String(item.new_estimated_return_time ?? trip.estimated_return_time ?? '').slice(0, 5)
-
+  const vehicleRequest = trip.vehicle_request
   loadingOptions.value = true
   try {
     const data = unwrap(await api.get('/allocation-options', {
@@ -105,7 +138,9 @@ async function loadOptions(item, request) {
         start_time: startTime || undefined,
         end_time: endTime || undefined,
         ignore_trip_id: trip.id,
-        passengers: item.new_number_of_passengers || item.old_number_of_passengers || undefined,
+        trip_type: item.new_trip_type ?? vehicleRequest?.trip_type,
+        destination: item.new_destination ?? trip.destination ?? vehicleRequest?.destination,
+        passengers: passengerCount.value,
       },
     }))
     if (request !== optionsRequest) return

@@ -37,6 +37,7 @@ import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
 import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
+import ResourceAvailabilityModal from '@/components/allocations/ResourceAvailabilityModal.vue'
 import TripSharingModal from '@/components/allocations/TripSharingModal.vue'
 import RoutesModal from '@/components/allocations/RoutesModal.vue'
 import { Pencil } from 'lucide-vue-next'
@@ -50,8 +51,8 @@ const canManageFleet = computed(() => auth.isSuperAdmin)
 
 const {
   allocations,
-  admins,
   approvedRequests,
+  admins,
   loading,
   loadError,
   counts,
@@ -104,23 +105,6 @@ function riderSeats(allocation) {
   return ridersOf(allocation).reduce((sum, rider) => sum + (Number(rider.number_of_passengers) || 0), 0)
 }
 
-// Removing a rider puts its request back in the approved list, so the page data is reloaded.
-async function onSharingSaved(updated, { keepOpen = false } = {}) {
-  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
-  if (keepOpen) {
-    sharingTarget.value = updated
-    toast.success('Rider removed.')
-  } else {
-    sharingTarget.value = null
-    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
-  }
-  await reload()
-}
-
-function onRoutesChanged() {
-  sharingRef.value?.loadRoutes()
-}
-
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
 
@@ -128,6 +112,7 @@ const quickAdd = ref('')
 const editTarget = ref(null)
 // 'vehicle' or 'driver' while the "Remove" window is open.
 const removeKind = ref('')
+const availabilityOpen = ref(false)
 
 // Vehicles and drivers on a scheduled or ongoing trip cannot be removed.
 const busyIds = computed(() => {
@@ -146,12 +131,25 @@ const stats = computed(() => [
 ])
 
 // Availability is for today.
-const dotClass = { green: 'bg-primary', orange: 'bg-secondary', red: 'bg-red-500', grey: 'bg-neutral-400' }
+const dotClass = {
+  green: 'bg-primary',
+  orange: 'bg-secondary',
+  red: 'bg-red-500',
+  unavailable: 'bg-neutral-400',
+  grey: 'bg-neutral-400',
+}
 const dotLabel = {
   green: 'Available',
   orange: 'Scheduled today',
   red: 'On a trip now',
+  unavailable: 'Unavailable today',
   grey: 'Under maintenance',
+}
+
+function resourceStateLabel(item) {
+  return item.available === false
+    ? `${dotLabel.unavailable}: ${item.unavailable_reason}`
+    : dotLabel[item.state]
 }
 
 const kindLabel = {
@@ -272,6 +270,11 @@ async function reload() {
   notifications.refresh()
 }
 
+async function onAvailabilityChanged() {
+  await reload()
+  toast.success('Resource availability updated.')
+}
+
 function openEdit(allocation) {
   editing.value = allocation
   modalOpen.value = true
@@ -288,6 +291,23 @@ async function onAssigned() {
   assigningRequest.value = null
   await reload()
   toast.success(`Request #${request.id} scheduled.`)
+}
+
+// Removing a rider puts its request back in the approved list, so the page data is reloaded.
+async function onSharingSaved(updated, { keepOpen = false } = {}) {
+  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
+  if (keepOpen) {
+    sharingTarget.value = updated
+    toast.success('Rider removed.')
+  } else {
+    sharingTarget.value = null
+    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
+  }
+  await reload()
+}
+
+function onRoutesChanged() {
+  sharingRef.value?.loadRoutes()
 }
 
 function openPrint(allocation) {
@@ -346,7 +366,9 @@ function onResourcesRemoved({ ids }) {
         </p>
       </div>
       <div class="page-actions">
-        <BaseButton v-if="auth.isAdmin" size="sm" variant="outline" @click="routesOpen = true">Routes</BaseButton>
+        <BaseButton v-if="auth.isAdmin" size="sm" variant="outline" @click="availabilityOpen = true">
+          Manage availability
+        </BaseButton>
         <RefreshButton :loading="loading" label="Refresh allocations" @click="reload" />
       </div>
     </div>
@@ -438,8 +460,8 @@ function onResourcesRemoved({ ids }) {
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
-              :title="dotLabel[item.state]"
-              :aria-label="dotLabel[item.state]"
+              :title="resourceStateLabel(item)"
+              :aria-label="resourceStateLabel(item)"
             />
           </li>
         </ul>
@@ -466,8 +488,8 @@ function onResourcesRemoved({ ids }) {
             <span
               class="h-2.5 w-2.5 shrink-0 rounded-full"
               :class="dotClass[item.state]"
-              :title="dotLabel[item.state]"
-              :aria-label="dotLabel[item.state]"
+              :title="resourceStateLabel(item)"
+              :aria-label="resourceStateLabel(item)"
             />
           </li>
         </ul>
@@ -776,6 +798,14 @@ function onResourcesRemoved({ ids }) {
       @removed="onResourcesRemoved"
     />
 
+    <ResourceAvailabilityModal
+      :open="availabilityOpen"
+      :vehicles="vehicleList"
+      :drivers="driverList"
+      @close="availabilityOpen = false"
+      @changed="onAvailabilityChanged"
+    />
+
     <TripSharingModal
       ref="sharingRef"
       :allocation="sharingTarget"
@@ -785,7 +815,12 @@ function onResourcesRemoved({ ids }) {
       @manage-routes="routesOpen = true"
     />
 
-    <RoutesModal v-if="auth.isAdmin" :open="routesOpen" @close="routesOpen = false" @changed="onRoutesChanged" />
+    <RoutesModal
+      v-if="auth.isAdmin"
+      :open="routesOpen"
+      @close="routesOpen = false"
+      @changed="onRoutesChanged"
+    />
 
     <PrintableTripRequest
       :allocation="printTarget"
