@@ -40,6 +40,7 @@ class MaintenanceLogController extends Controller
             'month_to' => ['nullable', 'integer', 'between:1,12'],
             'year_from' => ['nullable', 'integer', 'between:1900,2200'],
             'year_to' => ['nullable', 'integer', 'between:1900,2200'],
+            'sort' => ['nullable', 'in:date,created'],
         ]);
 
         $query = VehicleMaintenance::query()->with(self::VEHICLE_COLUMNS);
@@ -106,6 +107,18 @@ class MaintenanceLogController extends Controller
                 ->whereDate('maintenance_date', '<', $today)->count(),
         ];
 
+        // Totals for the current filters (used by the Maintenance report on the Reports page).
+        $results = [
+            'total' => (clone $query)->count(),
+            'completed' => (clone $query)->where('status', 'completed')->count(),
+            'completed_cost' => (float) (clone $query)->where('status', 'completed')->sum('cost'),
+        ];
+
+        // The report lists records by maintenance date; the Maintenance page by newest entry.
+        if ($request->query('sort') === 'date') {
+            $query->orderByDesc('maintenance_date');
+        }
+
         $perPage = min(max((int) $request->query('per_page', 10), 1), 100);
         $page = $query
             ->orderByDesc('created_at')
@@ -113,7 +126,10 @@ class MaintenanceLogController extends Controller
             ->paginate($perPage)
             ->appends($request->query());
 
-        return MaintenanceLogResource::collection($page)->additional(['summary' => $summary]);
+        return MaintenanceLogResource::collection($page)->additional([
+            'summary' => $summary,
+            'results' => $results,
+        ]);
     }
 
     /**

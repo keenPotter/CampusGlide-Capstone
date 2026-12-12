@@ -10,15 +10,21 @@ export const useNotificationStore = defineStore('notifications', {
   state: () => ({
     pendingRequests: 0,
     openMaintenance: 0,
+    // Pending or approved requests that do not yet have a trip.
+    needsAllocation: 0,
     // Faculty requests to change the date of a trip.
     pendingDateChanges: 0,
+    // Shared trip requests and reports I have not opened yet.
+    unreadShares: 0,
   }),
 
   getters: {
     total: (state) =>
       state.pendingRequests +
       state.openMaintenance +
-      state.pendingDateChanges,
+      state.needsAllocation +
+      state.pendingDateChanges +
+      state.unreadShares,
   },
 
   actions: {
@@ -33,7 +39,9 @@ export const useNotificationStore = defineStore('notifications', {
           const summary = data?.data ?? {}
           this.pendingRequests = summary.pending_requests ?? 0
           this.openMaintenance = summary.open_maintenance ?? 0
+          this.needsAllocation = summary.needs_allocation ?? 0
           this.pendingDateChanges = summary.pending_date_changes ?? 0
+          this.unreadShares = summary.unread_shares ?? 0
         })
         // If the request fails, the old numbers stay on the screen.
         .catch(() => {})
@@ -47,7 +55,9 @@ export const useNotificationStore = defineStore('notifications', {
     reset() {
       this.pendingRequests = 0
       this.openMaintenance = 0
+      this.needsAllocation = 0
       this.pendingDateChanges = 0
+      this.unreadShares = 0
     },
   },
 })

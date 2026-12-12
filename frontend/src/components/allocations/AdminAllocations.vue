@@ -1,11 +1,15 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAllocations } from '@/composables/useAllocations'
 import { useToast } from '@/composables/useToast'
 import { useNotificationStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
-import api, { errorMessage } from '@/lib/api'
-import { formatDate, formatDateTime, requestDisplayStatus, TRIP_TYPE_DESCRIPTIONS } from '@/lib/format'
+import {
+  formatDate,
+  requestDisplayStatus,
+  TRIP_TYPE_DESCRIPTIONS,
+  vehicleLabel,
+} from '@/lib/format'
 import {
   allocationStatusLabel,
   canPrint,
@@ -24,16 +28,18 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import LoadError from '@/components/ui/LoadError.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
+import StatCard from '@/components/ui/StatCard.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
-import ConfirmInboxRemovalModal from '@/components/ui/ConfirmInboxRemovalModal.vue'
 import TripTypeBadge from '@/components/ui/TripTypeBadge.vue'
 import AllocationModal from '@/components/allocations/AllocationModal.vue'
+import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import PrintableTripRequest from '@/components/allocations/PrintableTripRequest.vue'
-import VehicleHistoryModal from '@/components/allocations/VehicleHistoryModal.vue'
 import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
 import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
 import ResourceAvailabilityModal from '@/components/allocations/ResourceAvailabilityModal.vue'
+import TripSharingModal from '@/components/allocations/TripSharingModal.vue'
+import RoutesModal from '@/components/allocations/RoutesModal.vue'
 import { Pencil } from 'lucide-vue-next'
 
 // The allocation page for administrators.
@@ -45,6 +51,7 @@ const canManageFleet = computed(() => auth.isSuperAdmin)
 
 const {
   allocations,
+  approvedRequests,
   admins,
   loading,
   loadError,
@@ -65,34 +72,38 @@ const {
 
 const PAGE_SIZE = 10
 
+// Same filters as the other work pages: search, trip type, status, vehicle, driver.
 const search = ref('')
 const typeFilter = ref('')
 const statusFilter = ref('')
-const monthFilter = ref('') // '' = all months, '01' to '12'
-const yearFilter = ref('') // '' = all years, for example '2026'
-const monthFromFilter = ref('')
-const monthToFilter = ref('')
-const yearFromFilter = ref('')
-const yearToFilter = ref('')
+const vehicleFilter = ref('')
+const driverFilter = ref('')
 const page = ref(1)
 
+// Trip requests shared by other administrators are on the Shared With Me page.
 const modalOpen = ref(false)
 const editing = ref(null)
 const viewTarget = ref(null)
-const historyVehicle = ref(null)
 const printTarget = ref(null)
-const printNotice = ref('')
-const sharedRequests = ref([])
-const sharedRequestsMeta = ref({ current_page: 1, last_page: 1, total: 0 })
-const sharedRequestsLoading = ref(false)
-const sharedRequestsError = ref('')
-const sharedRequestsActionError = ref('')
-const sharedRequestToRemove = ref(null)
-const removingSharedRequestId = ref(null)
-const sharedRequestRemovalLabel = computed(() => {
-  const destination = sharedRequestToRemove.value?.allocation?.trip?.destination
-  return destination ? `trip request to ${destination}` : 'this trip request'
-})
+const assigningRequest = ref(null)
+
+// Shared ride window: the allocation while open. Routes window: Admins only.
+const sharingTarget = ref(null)
+const routesOpen = ref(false)
+const sharingRef = ref(null)
+
+// Sharing applies to trips that have not finished yet.
+function canShare(allocation) {
+  return auth.isAdministratorOrStaff && ['scheduled', 'in_progress'].includes(allocation?.status)
+}
+
+function ridersOf(allocation) {
+  return allocation?.trip?.sharing?.riders ?? []
+}
+
+function riderSeats(allocation) {
+  return ridersOf(allocation).reduce((sum, rider) => sum + (Number(rider.number_of_passengers) || 0), 0)
+}
 
 // 'vehicle' or 'driver' while the "Add" window is open.
 const quickAdd = ref('')
@@ -113,12 +124,6 @@ const busyIds = computed(() => {
   return ids
 })
 
-const tones = {
-  primary: 'bg-primary-50 text-primary-700',
-  secondary: 'bg-secondary-50 text-secondary-700',
-  danger: 'bg-red-50 text-red-700',
-}
-
 const stats = computed(() => [
   { label: 'Scheduled trips', value: counts.value.scheduled, tone: 'primary' },
   { label: 'Ongoing trips', value: counts.value.in_progress, tone: 'secondary' },
@@ -131,12 +136,14 @@ const dotClass = {
   orange: 'bg-secondary',
   red: 'bg-red-500',
   unavailable: 'bg-neutral-400',
+  grey: 'bg-neutral-400',
 }
 const dotLabel = {
   green: 'Available',
   orange: 'Scheduled today',
   red: 'On a trip now',
   unavailable: 'Unavailable today',
+  grey: 'Under maintenance',
 }
 
 function resourceStateLabel(item) {
@@ -156,41 +163,16 @@ const resolvableConflict = computed(() =>
 
 /* ================= SUMMARY ================= */
 
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-]
-
-const monthOptions = MONTHS.map((name, index) => ({
-  value: String(index + 1).padStart(2, '0'),
-  label: name,
-}))
-
-// Years that have a trip. The current year is always there.
-const yearOptions = computed(() => {
-  const years = new Set([String(new Date().getFullYear())])
-
-  summaryRows.value.forEach((row) => {
-    const year = String(row.date ?? '').slice(0, 4)
-    if (/^\d{4}$/.test(year)) years.add(year)
-  })
-
-  return [...years].sort((a, b) => b.localeCompare(a)).map((year) => ({ value: year, label: year }))
-})
-
-// Rows that match the Month and Year filters (the trip date is YYYY-MM-DD).
-const dateRows = computed(() =>
-  summaryRows.value.filter((row) => {
-    const date = String(row.date ?? '')
-    if (yearFilter.value && date.slice(0, 4) !== yearFilter.value) return false
-    if (monthFilter.value && date.slice(5, 7) !== monthFilter.value) return false
-    if (yearFromFilter.value && date.slice(0, 4) < yearFromFilter.value) return false
-    if (yearToFilter.value && date.slice(0, 4) > yearToFilter.value) return false
-    if (monthFromFilter.value && date.slice(5, 7) < monthFromFilter.value.padStart(2, '0')) return false
-    if (monthToFilter.value && date.slice(5, 7) > monthToFilter.value.padStart(2, '0')) return false
-    return true
-  }),
+// Same vehicle list and labels as every other page.
+const vehicleOptions = computed(() =>
+  vehicleList.value.map((vehicle) => ({ value: String(vehicle.id), label: vehicleLabel(vehicle) })),
 )
+const driverOptions = computed(() =>
+  driverList.value.map((driver) => ({ value: String(driver.id), label: driver.name })),
+)
+
+// Trip history by month and year is on the Reports page.
+const dateRows = summaryRows
 
 function countOf(type) {
   return dateRows.value.filter((row) => row.tripType === type).length
@@ -229,6 +211,8 @@ const visibleRows = computed(() => {
   return dateRows.value.filter((row) => {
     if (typeFilter.value && row.tripType !== typeFilter.value) return false
     if (statusFilter.value && row.allocation.status !== statusFilter.value) return false
+    if (vehicleFilter.value && String(row.allocation?.vehicle?.id) !== vehicleFilter.value) return false
+    if (driverFilter.value && String(row.allocation?.driver?.id) !== driverFilter.value) return false
     if (!query) return true
 
     const item = row.allocation
@@ -263,7 +247,13 @@ const paginationMeta = computed(() => ({
 }))
 
 // Go back to the first page when the search or filter changes.
-watch([search, typeFilter, statusFilter, monthFilter, yearFilter, monthFromFilter, monthToFilter, yearFromFilter, yearToFilter], () => {
+const hasFilters = computed(() =>
+  Boolean(
+    search.value || typeFilter.value || statusFilter.value || vehicleFilter.value || driverFilter.value,
+  ),
+)
+
+watch([search, typeFilter, statusFilter, vehicleFilter, driverFilter], () => {
   page.value = 1
 })
 
@@ -274,60 +264,9 @@ watch(pageCount, (count) => {
 
 /* ================= ACTIONS ================= */
 
-async function loadSharedRequests(requestedPage = sharedRequestsMeta.value.current_page) {
-  if (!auth.canApproveRequests) return
-
-  sharedRequestsLoading.value = true
-  sharedRequestsError.value = ''
-
-  try {
-    const response = await api.get('/trip-request-shares', {
-      params: { page: requestedPage },
-    })
-    sharedRequests.value = response.data?.data ?? []
-    sharedRequestsMeta.value = response.data?.meta ?? sharedRequestsMeta.value
-  } catch (error) {
-    sharedRequestsError.value = errorMessage(error, 'Unable to load trip requests shared with you.')
-  } finally {
-    sharedRequestsLoading.value = false
-  }
-}
-
-function changeSharedRequestsPage(nextPage) {
-  loadSharedRequests(nextPage)
-}
-
-function requestSharedRequestRemoval(share) {
-  sharedRequestToRemove.value = share
-  sharedRequestsActionError.value = ''
-}
-
-async function confirmSharedRequestRemoval() {
-  const share = sharedRequestToRemove.value
-  if (!share || removingSharedRequestId.value !== null) return
-
-  removingSharedRequestId.value = share.id
-  sharedRequestsActionError.value = ''
-
-  try {
-    await api.delete(`/trip-request-shares/${share.id}`)
-    sharedRequestToRemove.value = null
-    const currentPage = sharedRequestsMeta.value.current_page
-    const nextPage =
-      sharedRequests.value.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage
-    await loadSharedRequests(nextPage)
-  } catch (error) {
-    sharedRequestsActionError.value = errorMessage(error, 'Unable to remove the shared trip request.')
-  } finally {
-    removingSharedRequestId.value = null
-  }
-}
-
-onMounted(loadSharedRequests)
-
 // Reload the page data and the menu badges.
 async function reload() {
-  await Promise.all([load(), loadSharedRequests()])
+  await load()
   notifications.refresh()
 }
 
@@ -347,16 +286,32 @@ async function onSaved() {
   toast.success('Allocation updated.')
 }
 
-function openPrint(allocation, notice = '') {
-  printNotice.value = notice
-  printTarget.value = allocation
+async function onAssigned() {
+  const request = assigningRequest.value
+  assigningRequest.value = null
+  await reload()
+  toast.success(`Request #${request.id} scheduled.`)
 }
 
-function openSharedRequest(share) {
-  openPrint(
-    share.allocation,
-    `Shared by ${share.sender.name} · ${formatDateTime(share.created_at)}`,
-  )
+// Removing a rider puts its request back in the approved list, so the page data is reloaded.
+async function onSharingSaved(updated, { keepOpen = false } = {}) {
+  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
+  if (keepOpen) {
+    sharingTarget.value = updated
+    toast.success('Rider removed.')
+  } else {
+    sharingTarget.value = null
+    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
+  }
+  await reload()
+}
+
+function onRoutesChanged() {
+  sharingRef.value?.loadRoutes()
+}
+
+function openPrint(allocation) {
+  printTarget.value = allocation
 }
 
 function openView(row) {
@@ -421,78 +376,27 @@ function onResourcesRemoved({ ids }) {
     <LoadError :message="loadError" @retry="reload" />
 
     <BaseCard
-      v-if="auth.canApproveRequests"
-      title="Trip requests shared with me"
-      subtitle="Open or print a request. Removing a share only hides it from your inbox."
+      v-if="auth.isAdministratorOrStaff && approvedRequests.length"
+      title="Approved requests awaiting allocation"
+      subtitle="Assign an available vehicle and driver to an approved request."
       :padded="false"
     >
-      <div v-if="sharedRequestsLoading" class="p-card text-small text-ink-muted">
-        Loading shared trip requests...
-      </div>
-      <LoadError
-        v-else-if="sharedRequestsError"
-        :message="sharedRequestsError"
-        @retry="loadSharedRequests"
-      />
-      <template v-else>
-        <EmptyState
-          v-if="!sharedRequests.length"
-          title="No shared trip requests"
-          message="Trip requests sent by other motorpool administrators will appear here."
-        />
-        <ul v-else class="divide-y divide-line">
-          <li
-            v-for="share in sharedRequests"
-            :key="share.id"
-            class="flex flex-col gap-3 px-card py-4 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div class="min-w-0">
-              <p class="break-words font-medium text-ink">
-                {{ share.allocation.trip?.destination || 'Trip request' }}
-              </p>
-              <p class="mt-1 break-words text-small text-ink-muted">
-                {{ share.allocation.vehicle?.plate_number || 'Vehicle not specified' }}
-                · {{ share.allocation.driver?.name || 'Driver not specified' }}
-              </p>
-              <p class="mt-1 break-words text-small text-ink-muted">
-                From {{ share.sender.name }} · {{ formatDateTime(share.created_at) }}
-              </p>
-            </div>
-            <div class="flex flex-wrap gap-2 sm:shrink-0">
-              <BaseButton
-                size="sm"
-                variant="outline"
-                @click="openSharedRequest(share)"
-              >
-                Open / Print
-              </BaseButton>
-              <BaseButton
-                size="sm"
-                variant="outline"
-                :disabled="removingSharedRequestId !== null"
-                @click="requestSharedRequestRemoval(share)"
-              >
-                Remove
-              </BaseButton>
-            </div>
-          </li>
-        </ul>
-        <PaginationBar
-          v-if="sharedRequests.length"
-          :meta="sharedRequestsMeta"
-          @change="changeSharedRequestsPage"
-        />
-      </template>
+      <ul class="divide-y divide-line">
+        <li
+          v-for="request in approvedRequests"
+          :key="request.id"
+          class="flex flex-col gap-3 p-card sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div class="min-w-0">
+            <p class="font-medium">{{ request.destination || 'Destination not specified' }}</p>
+            <p class="text-small text-ink-muted">
+              {{ formatDate(request.trip_date) }} · {{ request.requester_name || 'Requester unavailable' }}
+            </p>
+          </div>
+          <BaseButton size="sm" @click="assigningRequest = request">Allocate trip</BaseButton>
+        </li>
+      </ul>
     </BaseCard>
-
-    <ConfirmInboxRemovalModal
-      :open="Boolean(sharedRequestToRemove)"
-      :document-name="sharedRequestRemovalLabel"
-      :loading="removingSharedRequestId !== null"
-      :error="sharedRequestsActionError"
-      @cancel="sharedRequestToRemove = null; sharedRequestsActionError = ''"
-      @confirm="confirmSharedRequestRemoval"
-    />
 
     <!-- Conflict banner -->
     <div
@@ -504,13 +408,13 @@ function onResourcesRemoved({ ids }) {
         {{ conflictTexts.length }} conflict{{ conflictTexts.length > 1 ? 's' : '' }} detected:
         {{ conflictTexts.join(' · ') }}.
         {{
-          auth.canApproveRequests
+          auth.canManageTrips
             ? 'Please resolve before confirming the schedule.'
             : 'Please contact an administrator to resolve this conflict.'
         }}
       </p>
       <BaseButton
-        v-if="auth.canApproveRequests && resolvableConflict"
+        v-if="auth.canManageTrips && resolvableConflict"
         size="sm"
         variant="outline"
         @click="openEdit(resolvableConflict)"
@@ -540,20 +444,9 @@ function onResourcesRemoved({ ids }) {
         <ul v-else class="max-h-80 divide-y divide-line overflow-y-auto">
           <li v-for="item in vehicleList" :key="item.id" class="flex items-center gap-3 px-card py-3">
             <div class="min-w-0 flex-1">
-              <p class="truncate text-small font-medium text-ink">
-                {{ item.vehicle_model }} · {{ item.plate_number }}
-              </p>
+              <p class="truncate text-small font-medium text-ink">{{ vehicleLabel(item) }}</p>
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
-            <BaseButton
-              v-if="auth.canApproveRequests"
-              size="sm"
-              variant="outline"
-              class="shrink-0"
-              @click="historyVehicle = item"
-            >
-              History
-            </BaseButton>
             <button
               v-if="canManageFleet"
               type="button"
@@ -610,65 +503,25 @@ function onResourcesRemoved({ ids }) {
     </p>
 
     <!-- Trip status summary -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div v-for="stat in stats" :key="stat.label" class="stat-card">
-        <span
-          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
-          :class="tones[stat.tone]"
-        >
-          {{ stat.label }}
-        </span>
-        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
-      </div>
+    <div class="stat-grid">
+      <StatCard v-for="stat in stats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
+
+    <!-- Filters: same layout as the other modules -->
+    <BaseCard>
+      <div class="flex flex-col gap-3">
+        <BaseInput v-model="search" type="search" placeholder="Search allocations..." />
+        <SegmentedControl v-model="typeFilter" :options="typeOptions" label="Trip type" />
+        <div class="filter-grid">
+          <BaseSelect v-model="statusFilter" :options="statusOptions" placeholder="All statuses" allow-empty />
+          <BaseSelect v-model="vehicleFilter" :options="vehicleOptions" placeholder="All vehicles" allow-empty />
+          <BaseSelect v-model="driverFilter" :options="driverOptions" placeholder="All drivers" allow-empty />
+        </div>
+      </div>
+    </BaseCard>
 
     <!-- Allocated trip details -->
     <BaseCard title="Allocated Trip Details" :padded="false">
-      <div class="flex flex-col gap-3 border-b border-line p-card">
-        <BaseInput
-          v-model="search"
-          type="search"
-          placeholder="Search allocations..."
-        />
-        <SegmentedControl v-model="typeFilter" :options="typeOptions" label="Trip type" />
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-5">
-          <BaseSelect
-            v-model="monthFromFilter"
-            label="Month from"
-            placeholder="Month from"
-            allow-empty
-            :options="monthOptions"
-          />
-          <BaseSelect
-            v-model="monthToFilter"
-            label="Month to"
-            placeholder="Month to"
-            allow-empty
-            :options="monthOptions"
-          />
-          <BaseSelect
-            v-model="yearFromFilter"
-            label="Year from"
-            placeholder="Year from"
-            allow-empty
-            :options="yearOptions"
-          />
-          <BaseSelect
-            v-model="yearToFilter"
-            label="Year to"
-            placeholder="Year to"
-            allow-empty
-            :options="yearOptions"
-          />
-          <BaseSelect
-            v-model="statusFilter"
-            label="Status"
-            placeholder="All statuses"
-            allow-empty
-            :options="statusOptions"
-          />
-        </div>
-      </div>
 
       <div v-if="loading" class="flex justify-center p-12">
         <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
@@ -678,8 +531,8 @@ function onResourcesRemoved({ ids }) {
         v-else-if="!visibleRows.length"
         title="Nothing found"
         :message="
-          typeFilter || statusFilter || search || monthFilter || yearFilter
-            ? 'No trips match your filters.'
+          hasFilters
+            ?'No trips match your filters.'
             : 'Scheduled, ongoing, and completed trips will appear here.'
         "
       />
@@ -730,6 +583,13 @@ function onResourcesRemoved({ ids }) {
                 v-else-if="row.request"
                 :status="requestDisplayStatus(row.request)"
               />
+              <span
+                v-if="row.allocation?.trip?.sharing?.is_shareable"
+                class="rounded-full bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700"
+                :title="`${row.allocation.trip.sharing.route} → ${row.allocation.trip.sharing.farthest_stop}`"
+              >
+                Shared<template v-if="ridersOf(row.allocation).length"> · {{ ridersOf(row.allocation).length }} riding</template>
+              </span>
             </div>
           </div>
 
@@ -737,8 +597,7 @@ function onResourcesRemoved({ ids }) {
           <div class="min-w-0 text-small">
             <template v-if="row.allocation">
               <p class="truncate text-ink">
-                {{ row.allocation.vehicle?.vehicle_model ?? '—' }} ·
-                {{ row.allocation.vehicle?.plate_number ?? '—' }}
+                {{ vehicleLabel(row.allocation.vehicle) }}
               </p>
               <p class="truncate text-ink-muted">{{ row.allocation.driver?.name ?? '—' }}</p>
             </template>
@@ -763,6 +622,10 @@ function onResourcesRemoved({ ids }) {
           <!-- Number of passengers -->
           <div class="min-w-0 text-small">
             <p class="text-ink">{{ passengerText(row.passengers) }}</p>
+            <p v-if="riderSeats(row.allocation)" class="text-xs text-ink-muted">+{{ riderSeats(row.allocation) }} riding along</p>
+            <p v-if="row.allocation?.trip?.sharing?.is_shareable" class="text-xs text-primary-700">
+              {{ row.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left
+            </p>
           </div>
 
           <!-- Actions -->
@@ -770,12 +633,20 @@ function onResourcesRemoved({ ids }) {
             <template v-if="row.kind === 'allocation'">
               <!-- Reassign is for scheduled trips only. It turns red when there is a conflict. -->
               <BaseButton
-                v-if="auth.canApproveRequests && canReassign(row.allocation)"
+                v-if="auth.canManageTrips && canReassign(row.allocation)"
                 size="sm"
                 :variant="conflicts[row.allocation.id] ? 'danger' : 'outline'"
                 @click="openEdit(row.allocation)"
               >
                 Reassign
+              </BaseButton>
+              <BaseButton
+                v-if="canShare(row.allocation)"
+                size="sm"
+                variant="ghost"
+                @click="sharingTarget = row.allocation"
+              >
+                Share
               </BaseButton>
               <BaseButton size="sm" variant="ghost" @click="openView(row)">
                 View
@@ -848,8 +719,7 @@ function onResourcesRemoved({ ids }) {
         <div>
           <p class="text-ink-muted">Vehicle</p>
           <p class="font-medium">
-            {{ viewTarget.allocation.vehicle?.vehicle_model ?? '—' }} ·
-            {{ viewTarget.allocation.vehicle?.plate_number ?? '—' }}
+            {{ vehicleLabel(viewTarget.allocation.vehicle) }}
           </p>
         </div>
         <div>
@@ -859,6 +729,20 @@ function onResourcesRemoved({ ids }) {
         <div class="sm:col-span-2">
           <p class="text-ink-muted">Purpose</p>
           <p class="font-medium">{{ viewTarget.allocation.trip?.purpose ?? '—' }}</p>
+        </div>
+        <div v-if="viewTarget.allocation.trip?.sharing?.is_shareable" class="sm:col-span-2">
+          <p class="text-ink-muted">Shared ride</p>
+          <p class="font-medium">
+            {{ viewTarget.allocation.trip.sharing.route }} → {{ viewTarget.allocation.trip.sharing.farthest_stop }}
+            · {{ viewTarget.allocation.trip.sharing.seats_left?.going ?? '—' }} seats left going,
+            {{ viewTarget.allocation.trip.sharing.seats_left?.return ?? '—' }} on the return
+          </p>
+          <ul v-if="ridersOf(viewTarget.allocation).length" class="mt-1 list-disc pl-5 text-ink">
+            <li v-for="rider in ridersOf(viewTarget.allocation)" :key="rider.id">
+              #{{ rider.vehicle_request_id }} {{ rider.requester }} — gets off at {{ rider.stop }},
+              {{ rider.leg_label.toLowerCase() }}, {{ passengerText(rider.number_of_passengers) }}
+            </li>
+          </ul>
         </div>
       </div>
       <template #footer>
@@ -875,12 +759,19 @@ function onResourcesRemoved({ ids }) {
     </BaseModal>
 
     <AllocationModal
-      v-if="auth.canApproveRequests"
+      v-if="auth.canManageTrips"
       :open="modalOpen"
       :allocation="editing"
-      :can-change-date="auth.canApproveRequests"
+      :can-change-date="auth.canManageTrips"
       @close="modalOpen = false"
       @saved="onSaved"
+    />
+
+    <ApproveAssignModal
+      :request="assigningRequest"
+      :approve-request="false"
+      @close="assigningRequest = null"
+      @done="onAssigned"
     />
 
     <QuickAddModal
@@ -896,12 +787,6 @@ function onResourcesRemoved({ ids }) {
       :item="editTarget?.item ?? null"
       @close="editTarget = null"
       @updated="onResourceUpdated"
-    />
-
-    <VehicleHistoryModal
-      :open="Boolean(historyVehicle)"
-      :vehicle="historyVehicle"
-      @close="historyVehicle = null"
     />
 
     <RemoveResourcesModal
@@ -921,9 +806,24 @@ function onResourcesRemoved({ ids }) {
       @changed="onAvailabilityChanged"
     />
 
+    <TripSharingModal
+      ref="sharingRef"
+      :allocation="sharingTarget"
+      :can-manage-routes="auth.isAdmin"
+      @close="sharingTarget = null"
+      @saved="onSharingSaved"
+      @manage-routes="routesOpen = true"
+    />
+
+    <RoutesModal
+      v-if="auth.isAdmin"
+      :open="routesOpen"
+      @close="routesOpen = false"
+      @changed="onRoutesChanged"
+    />
+
     <PrintableTripRequest
       :allocation="printTarget"
-      :notice="printNotice"
       :admins="admins"
       @close="printTarget = null"
       @sent="reload"

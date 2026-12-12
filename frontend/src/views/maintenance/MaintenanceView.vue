@@ -8,10 +8,9 @@ import {
   formatDate,
   formatKm,
   formatMoney,
+  vehicleLabel,
   MAINTENANCE_TYPES,
-  MONTH_OPTIONS,
   STATUS_LABELS,
-  YEAR_OPTIONS,
   todayIso,
 } from '@/lib/format'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -25,6 +24,8 @@ import StatusBadge from '@/components/ui/StatusBadge.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import LoadError from '@/components/ui/LoadError.vue'
+import StatCard from '@/components/ui/StatCard.vue'
+import { useVehicles } from '@/composables/useVehicles'
 import PreventiveMaintenanceSection from '@/components/maintenance/PreventiveMaintenanceSection.vue'
 
 const notifications = useNotificationStore()
@@ -32,22 +33,6 @@ const toast = useToast()
 
 const PAGE_SIZE = 10
 const today = todayIso()
-
-const ICONS = {
-  wrench:
-    'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z',
-  calendar:
-    'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
-  clock: 'M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
-  alert:
-    'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
-}
-
-const TONES = {
-  primary: 'bg-primary-50 text-primary-700',
-  secondary: 'bg-secondary-50 text-secondary-700',
-  danger: 'bg-red-50 text-red-700',
-}
 
 const statusOptions = ['completed', 'upcoming', 'overdue', 'in_progress', 'cancelled'].map(
   (value) => ({ value, label: STATUS_LABELS[value] }),
@@ -61,8 +46,8 @@ const formStatusOptions = ['scheduled', 'in_progress', 'completed', 'cancelled']
 /* ================= STATE ================= */
 
 const logs = ref([])
-const vehicles = ref([])
-const vehiclesLoaded = ref(false)
+// Same vehicle list and labels as every other page.
+const { vehicles, loadVehicles } = useVehicles()
 const loading = ref(true)
 const loadError = ref('')
 const pageMeta = ref({ current_page: 1, last_page: 1, total: 0 })
@@ -72,12 +57,6 @@ const search = ref('')
 const fStatus = ref('')
 const fVehicle = ref('')
 const fType = ref('')
-const fMonth = ref('')
-const fYear = ref('')
-const fMonthFrom = ref('')
-const fMonthTo = ref('')
-const fYearFrom = ref('')
-const fYearTo = ref('')
 const page = ref(1)
 
 const showForm = ref(false)
@@ -112,25 +91,15 @@ async function loadAll() {
       status: fStatus.value,
       vehicle_id: fVehicle.value,
       type: fType.value,
-      month: fMonth.value,
-      year: fYear.value,
-      month_from: fMonthFrom.value,
-      month_to: fMonthTo.value,
-      year_from: fYearFrom.value,
-      year_to: fYearTo.value,
     }
-    const vehiclesRequest = vehiclesLoaded.value ? Promise.resolve(null) : api.get('/vehicles')
-    const [logsResponse, vehiclesResponse] = await Promise.all([
+
+    const [logsResponse] = await Promise.all([
       api.get('/maintenance-logs', { params }),
-      vehiclesRequest,
+      loadVehicles(),
     ])
     logs.value = toList(logsResponse.data?.data)
     pageMeta.value = logsResponse.data?.meta ?? pageMeta.value
     summary.value = logsResponse.data?.summary ?? {}
-    if (vehiclesResponse) {
-      vehicles.value = toList(unwrap(vehiclesResponse))
-      vehiclesLoaded.value = true
-    }
   } catch (error) {
     loadError.value = errorMessage(error, 'Unable to load maintenance records.')
   } finally {
@@ -169,37 +138,17 @@ function typeLabel(type) {
 const rows = computed(() => logs.value.map((log) => ({ ...log, display: displayStatus(log) })))
 
 const stats = computed(() => [
-  { label: 'Total Maintenance', value: summary.value.total ?? 0, path: ICONS.wrench, tone: TONES.primary },
-  {
-    label: 'This Month',
-    value: summary.value.this_month ?? 0,
-    path: ICONS.calendar,
-    tone: TONES.primary,
-  },
-  {
-    label: 'Upcoming Maintenance',
-    value: summary.value.upcoming ?? 0,
-    path: ICONS.clock,
-    tone: TONES.secondary,
-  },
-  {
-    label: 'Overdue Maintenance',
-    value: summary.value.overdue ?? 0,
-    path: ICONS.alert,
-    tone: TONES.danger,
-  },
+  { label: 'Total maintenance', value: summary.value.total ?? 0, tone: 'primary' },
+  { label: 'This month', value: summary.value.this_month ?? 0, tone: 'primary' },
+  { label: 'Upcoming maintenance', value: summary.value.upcoming ?? 0, tone: 'secondary' },
+  { label: 'Overdue maintenance', value: summary.value.overdue ?? 0, tone: 'danger' },
 ])
 
+// The filter and the form use the same list and labels.
 const vehicleFilterOptions = computed(() =>
-  vehicles.value.map((vehicle) => ({ value: vehicle.id, label: vehicle.plate_number })),
+  vehicles.value.map((vehicle) => ({ value: vehicle.id, label: vehicleLabel(vehicle) })),
 )
-
-const vehicleFormOptions = computed(() =>
-  vehicles.value.map((vehicle) => ({
-    value: vehicle.id,
-    label: `${vehicle.plate_number} — ${vehicleModel(vehicle)}`,
-  })),
-)
+const vehicleFormOptions = vehicleFilterOptions
 
 const filtered = computed(() => {
   const query = search.value.trim().toLowerCase()
@@ -208,14 +157,6 @@ const filtered = computed(() => {
     if (fStatus.value && log.display !== fStatus.value) return false
     if (fVehicle.value && String(log.vehicle?.id) !== String(fVehicle.value)) return false
     if (fType.value && log.type !== fType.value) return false
-    if (fMonth.value && Number((log.date_performed || '').slice(5, 7)) !== Number(fMonth.value)) return false
-    if (fYear.value && (log.date_performed || '').slice(0, 4) !== fYear.value) return false
-    const month = Number((log.date_performed || '').slice(5, 7))
-    const year = Number((log.date_performed || '').slice(0, 4))
-    if (fMonthFrom.value && month && month < Number(fMonthFrom.value)) return false
-    if (fMonthTo.value && month && month > Number(fMonthTo.value)) return false
-    if (fYearFrom.value && year && year < Number(fYearFrom.value)) return false
-    if (fYearTo.value && year && year > Number(fYearTo.value)) return false
 
     if (query) {
       const text = [log.vehicle?.plate_number, vehicleModel(log.vehicle), log.description, log.type]
@@ -237,7 +178,7 @@ watch(search, (_, __, onCleanup) => {
   onCleanup(() => clearTimeout(timeout))
 })
 
-watch([fStatus, fVehicle, fType, fMonth, fYear, fMonthFrom, fMonthTo, fYearFrom, fYearTo], () => {
+watch([fStatus, fVehicle, fType], () => {
   page.value = 1
   loadAll()
 })
@@ -434,17 +375,8 @@ function confirmEarlyCompletion() {
     </div>
 
     <!-- Stats -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div v-for="stat in stats" :key="stat.label" class="stat-card">
-        <span class="inline-flex h-10 w-10 items-center justify-center rounded-card" :class="stat.tone">
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="stat.path" />
-          </svg>
-        </span>
-        <p class="mt-3 text-page-title">{{ stat.value }}</p>
-        <p class="text-small text-ink-muted">{{ stat.label }}</p>
-      </div>
+    <div class="stat-grid">
+      <StatCard v-for="stat in stats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
 
     <!-- Search and filters -->
@@ -452,14 +384,10 @@ function confirmEarlyCompletion() {
       <div class="flex flex-col gap-3">
         <BaseInput v-model="search" type="search" placeholder="Search maintenance..." />
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
-          <BaseSelect v-model="fStatus" :options="statusOptions" placeholder="All status" allow-empty />
+        <div class="filter-grid">
+          <BaseSelect v-model="fStatus" :options="statusOptions" placeholder="All statuses" allow-empty />
           <BaseSelect v-model="fVehicle" :options="vehicleFilterOptions" placeholder="All vehicles" allow-empty />
           <BaseSelect v-model="fType" :options="MAINTENANCE_TYPES" placeholder="All types" allow-empty />
-          <BaseSelect v-model="fMonthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
-          <BaseSelect v-model="fMonthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
-          <BaseSelect v-model="fYearFrom" :options="YEAR_OPTIONS" placeholder="Year from" allow-empty />
-          <BaseSelect v-model="fYearTo" :options="YEAR_OPTIONS" placeholder="Year to" allow-empty />
         </div>
       </div>
     </BaseCard>
@@ -487,8 +415,7 @@ function confirmEarlyCompletion() {
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="font-medium text-ink">
-                  {{ log.vehicle?.plate_number ?? '—' }}
-                  <span class="font-normal text-ink-muted">· {{ vehicleModel(log.vehicle) }}</span>
+                  {{ vehicleLabel(log.vehicle) }}
                 </p>
                 <p class="mt-0.5 truncate text-small text-ink-muted">
                   {{ log.description || typeLabel(log.type) }}
@@ -544,8 +471,7 @@ function confirmEarlyCompletion() {
               <tr v-for="log in pageItems" :key="log.id" class="table-row-interactive" tabindex="0"
                 @click="onRowClick($event, log)" @keydown.enter="onRowClick($event, log)">
                 <td class="px-2 py-3 align-top xl:px-card">
-                  <p class="font-medium text-ink">{{ log.vehicle?.plate_number ?? '—' }}</p>
-                  <p class="truncate text-small text-ink-muted">{{ vehicleModel(log.vehicle) }}</p>
+                  <p class="font-medium text-ink">{{ vehicleLabel(log.vehicle) }}</p>
                 </td>
                 <td class="px-2 py-3 align-top text-small xl:px-card">
                   <p class="line-clamp-3 break-words text-ink">{{ log.description || typeLabel(log.type) }}</p>
@@ -596,7 +522,7 @@ function confirmEarlyCompletion() {
     <BaseModal
       :open="Boolean(detailsLog)"
       title="Maintenance details"
-      :subtitle="detailsLog ? `${detailsLog.vehicle?.plate_number ?? 'Vehicle'} — ${vehicleModel(detailsLog.vehicle)}` : ''"
+      :subtitle="detailsLog ? vehicleLabel(detailsLog.vehicle) : ''"
       @close="detailsLog = null"
     >
       <dl v-if="detailsLog" class="grid gap-4 sm:grid-cols-2">
@@ -618,7 +544,7 @@ function confirmEarlyCompletion() {
     <BaseModal
       :open="Boolean(rescheduling)"
       title="Reschedule maintenance"
-      :subtitle="rescheduling ? `${rescheduling.vehicle?.plate_number ?? 'Vehicle'} — ${vehicleModel(rescheduling.vehicle)}` : ''"
+      :subtitle="rescheduling ? vehicleLabel(rescheduling.vehicle) : ''"
       @close="rescheduling = null"
     >
       <BaseInput v-model="rescheduleDate" label="New maintenance date" type="date" required />

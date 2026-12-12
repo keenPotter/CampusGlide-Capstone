@@ -16,6 +16,8 @@ export const useAuthStore = defineStore('auth', {
     isAdmin: (state) => ['super_admin', 'administrator'].includes(state.user?.role),
     canApproveRequests: (state) => ['super_admin', 'administrator'].includes(state.user?.role),
     isAdministratorOrStaff: (state) => ['super_admin', 'administrator', 'staff'].includes(state.user?.role),
+    // Reassigning trips and deciding Date Change Requests: Admins and Staff.
+    canManageTrips: (state) => ['super_admin', 'administrator', 'staff'].includes(state.user?.role),
     isFaculty: (state) => state.user?.role === 'faculty',
     isStaff: (state) => state.user?.role === 'staff',
     isDriver: (state) => state.user?.role === 'driver',

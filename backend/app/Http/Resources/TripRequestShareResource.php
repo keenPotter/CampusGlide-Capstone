@@ -12,6 +12,7 @@ class TripRequestShareResource extends JsonResource
         return [
             'id' => $this->id,
             'created_at' => $this->created_at,
+            'read_at' => $this->read_at,
             'sender' => [
                 'id' => $this->sender->id,
                 'name' => $this->sender->full_name,

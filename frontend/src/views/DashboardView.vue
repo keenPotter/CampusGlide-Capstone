@@ -22,6 +22,7 @@ import RefreshButton from '@/components/ui/RefreshButton.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import LoadError from '@/components/ui/LoadError.vue'
+import StatCard from '@/components/ui/StatCard.vue'
 import ApproveAssignModal from '@/components/requests/ApproveAssignModal.vue'
 import DisapproveRequestModal from '@/components/requests/DisapproveRequestModal.vue'
 import VehicleRequestModal from '@/components/requests/VehicleRequestModal.vue'
@@ -147,11 +148,6 @@ const driverStats = computed(() => [
   { label: 'Completed Trips', value: driverCounts.value.completed, tone: 'primary' },
 ])
 
-const tones = {
-  primary: 'bg-primary-50 text-primary-700',
-  secondary: 'bg-secondary-50 text-secondary-700',
-  danger: 'bg-red-50 text-red-700',
-}
 
 const upcoming = computed(() => summary.value.upcoming ?? [])
 const filteredUpcoming = computed(() => {
@@ -256,28 +252,12 @@ async function onRequestSubmitted() {
     <LoadError :message="loadError" @retry="load" />
 
     <!-- Stats Grid -->
-    <div v-if="hasRequestDashboard" class="responsive-grid">
-      <div v-for="stat in stats" :key="stat.label" class="stat-card">
-        <span
-          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
-          :class="tones[stat.tone]"
-        >
-          {{ stat.label }}
-        </span>
-        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
-      </div>
+    <div v-if="hasRequestDashboard" class="stat-grid">
+      <StatCard v-for="stat in stats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
 
-    <div v-if="auth.isDriver" class="responsive-grid">
-      <div v-for="stat in driverStats" :key="stat.label" class="stat-card">
-        <span
-          class="inline-flex rounded-full px-2 py-0.5 text-small font-medium"
-          :class="tones[stat.tone]"
-        >
-          {{ stat.label }}
-        </span>
-        <p class="mt-2 text-2xl font-bold">{{ stat.value }}</p>
-      </div>
+    <div v-if="auth.isDriver" class="stat-grid">
+      <StatCard v-for="stat in driverStats" :key="stat.label" :label="stat.label" :value="stat.value" :tone="stat.tone" />
     </div>
 
     <!-- Upcoming Trips Card -->

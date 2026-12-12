@@ -8,6 +8,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\FuelUsageRecordController;
 use App\Http\Controllers\MaintenanceLogController;
+use App\Http\Controllers\MaintenanceReportShareController;
 use App\Http\Controllers\NotificationSummaryController;
 use App\Http\Controllers\PostTravelReportController;
 use App\Http\Controllers\PreventiveMaintenanceChecklistController;
@@ -15,6 +16,8 @@ use App\Http\Controllers\PreventiveMaintenanceChecklistPrintController;
 use App\Http\Controllers\RescheduleRequestController;
 use App\Http\Controllers\ResourceUnavailabilityController;
 use App\Http\Controllers\RoleTransferController;
+use App\Http\Controllers\RouteController;
+use App\Http\Controllers\ShareReadController;
 use App\Http\Controllers\SystemBackupController;
 use App\Http\Controllers\TripController;
 use App\Http\Controllers\TripReportController;
@@ -72,6 +75,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/trip-report-shares', [TripReportShareController::class, 'index']);
         Route::post('/trip-report-shares', [TripReportShareController::class, 'store']);
         Route::delete('/trip-report-shares/{share}', [TripReportShareController::class, 'destroy'])
+            ->whereNumber('share');
+        Route::get('/maintenance-report-shares', [MaintenanceReportShareController::class, 'index']);
+        Route::post('/maintenance-report-shares', [MaintenanceReportShareController::class, 'store']);
+        Route::delete('/maintenance-report-shares/{share}', [MaintenanceReportShareController::class, 'destroy'])
+            ->whereNumber('share');
+        // Opening a shared trip request or report marks it read (Shared With Me badge).
+        Route::post('/shares/{share}/read', [ShareReadController::class, 'store'])
             ->whereNumber('share');
     });
 
@@ -137,7 +147,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     });
 
-    // Request approval and date-change decisions are reserved for Admin roles.
+    // Vehicle request approval is reserved for Admin roles.
     Route::middleware('role:super_admin,administrator')->group(function () {
         Route::get('/resource-unavailabilities', [ResourceUnavailabilityController::class, 'index']);
         Route::post('/resource-unavailabilities', [ResourceUnavailabilityController::class, 'store'])
@@ -150,7 +160,10 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('audit:CREATE_ON_SITE_BOOKING,vehicle_requests');
         Route::patch('/vehicle-requests/{vehicleRequest}/status', [VehicleRequestController::class, 'updateStatus'])
             ->middleware('audit:UPDATE_VEHICLE_REQUEST_STATUS,vehicle_requests');
+    });
 
+    // Date change decisions: Admins and Staff.
+    Route::middleware('role:super_admin,administrator,staff')->group(function () {
         Route::post('/reschedule-requests/{rescheduleRequest}/approve', [RescheduleRequestController::class, 'approve'])
             ->whereNumber('rescheduleRequest')
             ->middleware('audit:APPROVE_TRIP_MODIFICATION_REQUEST,reschedule_requests');

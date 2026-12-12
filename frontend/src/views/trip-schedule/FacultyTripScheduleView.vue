@@ -39,10 +39,14 @@ const tripTypeCountsSequence = ref(0)
 const selectedTrip = ref(null)
 let statusRefreshTimer
 
-const statusOptions = ['scheduled', 'in_progress', 'completed'].map((value) => ({
-  value,
-  label: STATUS_LABELS[value],
-}))
+const statusOptions = [
+  { value: 'scheduled', label: STATUS_LABELS.scheduled },
+  { value: 'in_progress', label: 'Ongoing' },
+  { value: 'completed', label: STATUS_LABELS.completed },
+]
+
+// How a driver records a trip, shown at the top of My Trips.
+const DRIVER_STEPS = ['Departed campus', 'Arrived at destination', 'Trip finished']
 
 const tripTypeOptions = computed(() => [
   { value: '', label: `All (${tripTypeCounts.value.all})` },
@@ -58,13 +62,8 @@ const tripTypeOptions = computed(() => [
   },
 ])
 
-const sortedTrips = computed(() =>
-  // Newest first (higher id = created later).
-  [...trips.value].sort((a, b) => Number(b.id) - Number(a.id)),
-)
-
-const filteredTrips = computed(() => sortedTrips.value)
-const pageTrips = computed(() => sortedTrips.value)
+// The server sorts by what needs attention: ongoing, then upcoming (soonest first), then completed.
+const pageTrips = computed(() => trips.value)
 
 watch(search, (_, __, onCleanup) => {
   page.value = 1
@@ -204,28 +203,40 @@ async function onTripSaved(message) {
       </div>
     </div>
 
-    <div>
-      <p class="text-small text-ink-muted">
-        {{ paginationMeta.total }} scheduled {{ paginationMeta.total === 1 ? 'trip' : 'trips' }}
+    <!-- Drivers: how recording a trip works, in one glance. -->
+    <BaseCard v-if="auth.isDriver">
+      <p class="text-small font-semibold text-ink">How to record a trip</p>
+      <ol class="mt-2 flex flex-wrap items-center gap-2 text-small">
+        <template v-for="(step, index) in DRIVER_STEPS" :key="step">
+          <li class="flex items-center gap-2">
+            <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary-50 text-xs font-semibold text-primary-700">
+              {{ index + 1 }}
+            </span>
+            <span class="font-medium text-ink">{{ step }}</span>
+          </li>
+          <li v-if="index < DRIVER_STEPS.length - 1" class="text-ink-muted" aria-hidden="true">→</li>
+        </template>
+      </ol>
+      <p class="mt-2 text-small text-ink-muted">
+        Each trip below has its own <span class="font-medium text-ink">Trip progress</span>. The button for the next step
+        appears there on the trip day. After you arrive you can also choose
+        <span class="font-medium text-ink">Staying with passengers</span> (multi-day trips) or
+        <span class="font-medium text-ink">Returning to campus</span> (come back and pick the passengers up later).
+        Until that pickup you are free, and the trip shows a <span class="font-medium text-ink">Free window</span>
+        with any other trips booked for you in that time.
       </p>
-    </div>
+    </BaseCard>
 
     <BaseCard>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <BaseInput
-          v-model="search"
-          class="sm:col-span-2 lg:col-span-4"
-          type="search"
-          placeholder="Search trips..."
-        />
+      <div class="flex flex-col gap-3">
+        <BaseInput v-model="search" type="search" placeholder="Search trips..." />
         <SegmentedControl
-          class="sm:col-span-2 lg:col-span-4"
           :model-value="tripType"
           :options="tripTypeOptions"
           label="Trip type"
           @update:model-value="tripType = $event"
         />
-        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-5 lg:col-span-4">
+        <div class="filter-grid">
           <BaseSelect v-model="status" :options="statusOptions" placeholder="All statuses" allow-empty />
           <BaseSelect v-model="monthFrom" :options="MONTH_OPTIONS" placeholder="Month from" allow-empty />
           <BaseSelect v-model="monthTo" :options="MONTH_OPTIONS" placeholder="Month to" allow-empty />
@@ -235,7 +246,12 @@ async function onTripSaved(message) {
       </div>
     </BaseCard>
 
-    <BaseCard>
+    <p v-if="!loading && !loadError && paginationMeta.total" class="text-small text-ink-muted">
+      {{ paginationMeta.total }} {{ paginationMeta.total === 1 ? 'trip' : 'trips' }} · ongoing first, then upcoming
+      (soonest first), then completed
+    </p>
+
+    <div>
       <div v-if="loading" class="flex justify-center p-12" aria-label="Loading your trips">
         <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
       </div>
@@ -244,15 +260,19 @@ async function onTripSaved(message) {
 
       <EmptyState
         v-else-if="!loadError && !paginationMeta.total"
-        title="No scheduled trips yet"
-        message="Trips connected to your vehicle requests will appear here once scheduled."
+        title="No trips found"
+        :message="auth.isDriver
+          ? 'Trips assigned to you will appear here.'
+          : 'Trips connected to your vehicle requests will appear here once scheduled.'"
       />
 
-      <ul v-else-if="!loadError" class="flex flex-col divide-y divide-line">
+      <!-- One card per trip, so its progress clearly belongs to it. -->
+      <ul v-else-if="!loadError" class="flex flex-col gap-page">
         <li
           v-for="trip in pageTrips"
           :key="trip.id"
-          class="flex flex-col gap-3 py-4 first:pt-0 last:pb-0"
+          class="flex flex-col gap-3 rounded-card border bg-white p-card shadow-sm"
+          :class="trip.trip_status === 'in_progress' ? 'border-secondary ring-1 ring-secondary' : 'border-line'"
         >
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -272,7 +292,10 @@ async function onTripSaved(message) {
               >
                 {{ trip.vehicle_request?.booking_source === 'on_site' ? 'On-Site' : 'Online' }}
               </span>
-              <StatusBadge :status="trip.trip_status || 'scheduled'" />
+              <StatusBadge
+                :status="trip.trip_status || 'scheduled'"
+                :label="trip.trip_status === 'in_progress' ? 'Ongoing' : undefined"
+              />
               <span
                 v-if="trip.modification_pending"
                 class="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-small font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
@@ -312,7 +335,36 @@ async function onTripSaved(message) {
               </p>
             </div>
           </div>
-          <!-- Drivers report departed / arrived / back on campus here; faculty see the live status. -->
+          <!-- Shared ride: other requests riding along, where they get off, and on which leg. -->
+          <div
+            v-if="trip.sharing?.is_shareable"
+            class="rounded-card border border-primary-200 bg-primary-50/50 p-3 text-small"
+          >
+            <p class="flex flex-wrap items-center gap-2">
+              <span class="font-medium text-primary-800">Shared ride</span>
+              <span class="text-ink-muted">
+                {{ trip.sharing.route }} → {{ trip.sharing.farthest_stop }}
+                · {{ trip.sharing.seats_left?.going ?? '—' }} seats left going,
+                {{ trip.sharing.seats_left?.return ?? '—' }} on the return
+              </span>
+            </p>
+            <ul v-if="trip.sharing.riders?.length" class="mt-2 flex flex-col gap-1">
+              <li v-for="rider in trip.sharing.riders" :key="rider.id" class="flex flex-wrap items-center gap-x-2">
+                <span class="font-medium text-ink">{{ rider.requester }}</span>
+                <span v-if="rider.requester_id === auth.user?.id" class="text-xs text-primary-700">(your request)</span>
+                <span class="text-ink-muted">
+                  gets off at {{ rider.stop }} · {{ rider.number_of_passengers }}
+                  {{ rider.number_of_passengers === 1 ? 'passenger' : 'passengers' }}
+                </span>
+                <span class="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-primary-700 ring-1 ring-inset ring-primary-200">
+                  {{ rider.leg_label }}
+                </span>
+              </li>
+            </ul>
+            <p v-else class="mt-1 text-xs text-ink-muted">No other requests are riding along yet.</p>
+          </div>
+
+          <!-- Drivers record each step here; faculty see the driver's latest step. -->
           <DriverStatusPanel
             v-if="auth.isDriver || trip.driver_status"
             :trip="trip"
@@ -339,7 +391,7 @@ async function onTripSaved(message) {
         </li>
       </ul>
       <PaginationBar v-if="!loading" :meta="paginationMeta" @change="changePage" />
-    </BaseCard>
+    </div>
     <TripModificationModal
       :trip="selectedTrip"
       @close="selectedTrip = null"

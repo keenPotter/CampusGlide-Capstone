@@ -56,7 +56,7 @@ const routes = [
     alias: '/date-change-requests',
     name: 'tripModificationRequests',
     component: () => import('@/views/allocations/DateChangeRequestsView.vue'),
-    meta: { requiresAuth: true, roles: ['super_admin', 'administrator', 'faculty'] },
+    meta: { requiresAuth: true, roles: ['super_admin', 'administrator', 'staff', 'faculty'] },
   },
   {
     path: '/trip-schedule',
@@ -68,6 +68,12 @@ const routes = [
     path: '/reports',
     name: 'reports',
     component: () => import('@/views/reports/TripReportView.vue'),
+    meta: { requiresAuth: true, roles: ['super_admin', 'administrator'] },
+  },
+  {
+    path: '/shared',
+    name: 'sharedWithMe',
+    component: () => import('@/views/shared/SharedWithMeView.vue'),
     meta: { requiresAuth: true, roles: ['super_admin', 'administrator'] },
   },
   {

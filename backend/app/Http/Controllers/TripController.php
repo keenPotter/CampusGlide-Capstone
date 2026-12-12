@@ -41,10 +41,18 @@ class TripController extends Controller
             'year_from' => ['nullable', 'integer', 'between:1900,2200'],
             'year_to' => ['nullable', 'integer', 'between:1900,2200'],
             'search' => ['nullable', 'string', 'max:255'],
+            'vehicle_id' => ['nullable', 'integer'],
+            'driver_id' => ['nullable', 'integer'],
             'per_page' => ['sometimes', 'integer', 'between:1,100'],
         ]);
 
         $query = Trip::with(self::WITH);
+        if ($request->filled('vehicle_id')) {
+            $query->where('vehicle_id', $request->query('vehicle_id'));
+        }
+        if ($request->filled('driver_id')) {
+            $query->where('driver_id', $request->query('driver_id'));
+        }
         if ($request->filled('status')) {
             $query->where('trip_status', $request->query('status'));
         } else {
@@ -187,13 +195,47 @@ class TripController extends Controller
             });
         }
 
-        return TripResource::collection(
-            $query
-            ->orderByDesc('created_at')
+        // Order by what needs attention: ongoing trips, then upcoming trips (soonest first),
+        // then completed trips (most recent first).
+        $page = $query
+            ->orderByRaw("CASE trip_status WHEN 'in_progress' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END")
+            ->orderByRaw("CASE WHEN trip_status = 'completed' THEN NULL ELSE trip_date END ASC")
+            ->orderByRaw("CASE WHEN trip_status = 'completed' THEN trip_date END DESC")
+            ->orderBy('departure_time')
             ->orderByDesc('id')
-                ->paginate((int) $request->input('per_page', 10))
-                ->appends($request->query())
-        );
+            ->paginate((int) $request->input('per_page', 10))
+            ->appends($request->query());
+
+        // Drivers: show which of their other trips were booked in a trip's free gap
+        // (after "Returning to campus", before the planned pickup).
+        if ($user->hasRole('driver')) {
+            $page->getCollection()->each(fn (Trip $trip) => $this->loadGapTrips($trip, (int) $user->driver_id));
+        }
+
+        return TripResource::collection($page);
+    }
+
+    /** The driver's other trips that start inside this trip's free gap (set as the gapTrips relation). */
+    private function loadGapTrips(Trip $trip, int $driverId): void
+    {
+        $window = $trip->freeWindow();
+        if (! $window) {
+            return;
+        }
+
+        $from = ($window['back_at'] ?? $window['returning_at'])->format('Y-m-d H:i:s');
+        $until = $window['until']->format('Y-m-d H:i:s');
+
+        $trip->setRelation('gapTrips', Trip::query()
+            ->where('driver_id', $driverId)
+            ->whereKeyNot($trip->id)
+            ->whereIn('trip_status', ['scheduled', 'in_progress', 'completed'])
+            ->whereRaw('TIMESTAMP(trip_date, departure_time) >= ?', [$from])
+            ->whereRaw('TIMESTAMP(trip_date, departure_time) < ?', [$until])
+            ->orderBy('trip_date')
+            ->orderBy('departure_time')
+            ->with('vehicleRequest')
+            ->get());
     }
 
     /**

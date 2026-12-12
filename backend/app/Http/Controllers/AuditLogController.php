@@ -18,10 +18,28 @@ class AuditLogController extends Controller
             'username' => ['nullable', 'string', 'max:255'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'between:1,100'],
+            // Same month and year ranges as the Reports page (on the log date).
+            'month_from' => ['nullable', 'integer', 'between:1,12'],
+            'month_to' => ['nullable', 'integer', 'between:1,12'],
+            'year_from' => ['nullable', 'integer', 'between:1900,2200'],
+            'year_to' => ['nullable', 'integer', 'between:1900,2200'],
         ]);
 
         $query = AuditLog::query()
             ->with('user:id,first_name,last_name,username');
+
+        if (! empty($filters['month_from'])) {
+            $query->whereMonth('created_at', '>=', $filters['month_from']);
+        }
+        if (! empty($filters['month_to'])) {
+            $query->whereMonth('created_at', '<=', $filters['month_to']);
+        }
+        if (! empty($filters['year_from'])) {
+            $query->whereYear('created_at', '>=', $filters['year_from']);
+        }
+        if (! empty($filters['year_to'])) {
+            $query->whereYear('created_at', '<=', $filters['year_to']);
+        }
 
         if (! empty($filters['action'])) {
             $query->where('action', $filters['action']);

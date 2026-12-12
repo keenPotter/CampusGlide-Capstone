@@ -10,11 +10,9 @@ import {
   formatDateTime,
   formatTime,
   fullName,
-  MONTH_OPTIONS,
   requestDisplayStatus,
   STATUS_LABELS,
   TRIP_TYPE_DESCRIPTIONS,
-  YEAR_OPTIONS,
 } from '@/lib/format'
 import { useToast } from '@/composables/useToast'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -123,6 +121,7 @@ function requesterName(request) {
 }
 
 // Reset the filters too, because the store is shared with other pages.
+// Month and year ranges are on the Reports page; this page only clears them.
 onMounted(() => {
   store.fetch({
     status: '', trip_type: '', month: '', year: '',
@@ -166,12 +165,6 @@ async function loadTripTypeCounts() {
   const sequence = ++tripTypeCountsSequence.value
   const params = {
     status: store.filters.status || undefined,
-    month: store.filters.month || undefined,
-    year: store.filters.year || undefined,
-    month_from: store.filters.month_from || undefined,
-    month_to: store.filters.month_to || undefined,
-    year_from: store.filters.year_from || undefined,
-    year_to: store.filters.year_to || undefined,
     search: (store.filters.search || search.value).trim() || undefined,
     page: 1,
     per_page: 1,
@@ -207,36 +200,6 @@ function changeStatus(value) {
 
 function changeType(value) {
   store.fetch({ trip_type: value, search: search.value, page: 1 })
-}
-
-function changeMonth(value) {
-  store.fetch({ month: value, month_from: '', month_to: '', search: search.value, page: 1 })
-  loadTripTypeCounts()
-}
-
-function changeYear(value) {
-  store.fetch({ year: value, year_from: '', year_to: '', search: search.value, page: 1 })
-  loadTripTypeCounts()
-}
-
-function changeMonthRange(field, value) {
-  store.fetch({
-    month: '',
-    [field]: value,
-    search: search.value,
-    page: 1,
-  })
-  loadTripTypeCounts()
-}
-
-function changeYearRange(field, value) {
-  store.fetch({
-    year: '',
-    [field]: value,
-    search: search.value,
-    page: 1,
-  })
-  loadTripTypeCounts()
 }
 
 function openRequest(request) {
@@ -359,58 +322,27 @@ function onDisapproved() {
         </BaseButton>
       </div>
     </div>
-
     <!-- Filters -->
     <BaseCard>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="flex flex-col gap-3">
         <BaseInput
           v-model="search"
-          class="sm:col-span-2 lg:col-span-4"
           type="search"
           placeholder="Search requests..."
         />
         <SegmentedControl
-          class="sm:col-span-2 lg:col-span-4"
           :model-value="store.filters.trip_type"
           :options="tripTypeFilterOptions"
           label="Trip type"
           @update:model-value="changeType"
         />
-        <div class="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-5 lg:col-span-4">
+        <div class="filter-grid">
           <BaseSelect
             :model-value="store.filters.status"
             :options="statusOptions"
-            placeholder="All status"
+            placeholder="All statuses"
             allow-empty
             @update:model-value="changeStatus"
-          />
-          <BaseSelect
-            :model-value="store.filters.month_from"
-            :options="MONTH_OPTIONS"
-            placeholder="Month from"
-            allow-empty
-            @update:model-value="changeMonthRange('month_from', $event)"
-          />
-          <BaseSelect
-            :model-value="store.filters.month_to"
-            :options="MONTH_OPTIONS"
-            placeholder="Month to"
-            allow-empty
-            @update:model-value="changeMonthRange('month_to', $event)"
-          />
-          <BaseSelect
-            :model-value="store.filters.year_from"
-            :options="YEAR_OPTIONS"
-            placeholder="Year from"
-            allow-empty
-            @update:model-value="changeYearRange('year_from', $event)"
-          />
-          <BaseSelect
-            :model-value="store.filters.year_to"
-            :options="YEAR_OPTIONS"
-            placeholder="Year to"
-            allow-empty
-            @update:model-value="changeYearRange('year_to', $event)"
           />
         </div>
       </div>

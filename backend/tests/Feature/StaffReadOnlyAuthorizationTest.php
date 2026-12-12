@@ -43,7 +43,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         $this->assertSame($vehicleCount, Vehicle::count());
     }
 
-    public function test_staff_cannot_approve_requests_or_date_changes_but_can_allocate_approved_trips(): void
+    public function test_staff_cannot_approve_vehicle_requests_but_can_allocate_approved_trips(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $pendingRequest = VehicleRequest::factory()->create([
@@ -78,10 +78,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->assertForbidden();
 
         $this->actingAs($staff, 'sanctum')
-            ->getJson('/api/reschedule-requests')
-            ->assertForbidden();
-
-        $allocationResponse = $this->actingAs($staff, 'sanctum')
             ->postJson('/api/allocations', [
                 'vehicle_request_id' => $allocationRequest->id,
                 'vehicle_id' => $vehicle->id,
@@ -89,13 +85,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
                 'approve_request' => false,
             ])
             ->assertCreated();
-
-        $this->actingAs($staff, 'sanctum')
-            ->putJson("/api/allocations/{$allocationResponse->json('data.id')}", [
-                'new_date' => now()->addDays(5)->toDateString(),
-                'reason' => 'Staff must not approve date changes.',
-            ])
-            ->assertForbidden();
 
         $this->actingAs($staff, 'sanctum')
             ->postJson('/api/allocations', [
@@ -124,7 +113,27 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_staff_cannot_reassign_an_allocated_trip(): void
+    public function test_staff_can_review_date_change_requests(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        [, , , $rescheduleRequest] = $this->createScheduledAllocation($administrator);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/reschedule-requests?status=pending')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $rescheduleRequest->id]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson("/api/reschedule-requests/{$rescheduleRequest->id}/disapprove", [
+                'admin_reason' => 'The vehicle is not available on the new date.',
+            ])
+            ->assertOk();
+
+        $this->assertSame('disapproved', $rescheduleRequest->fresh()->status);
+    }
+
+    public function test_staff_can_reassign_an_allocated_trip(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $administrator = User::factory()->create(['role' => 'administrator']);
@@ -142,16 +151,6 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         ]);
 
         $this->actingAs($staff, 'sanctum')
-            ->putJson("/api/allocations/{$allocation->id}", [
-                'vehicle_id' => $replacementVehicle->id,
-                'driver_id' => $replacementDriver->id,
-            ])
-            ->assertForbidden();
-
-        $this->assertSame($trip->vehicle_id, $trip->fresh()->vehicle_id);
-        $this->assertSame($trip->driver_id, $trip->fresh()->driver_id);
-
-        $this->actingAs($administrator, 'sanctum')
             ->putJson("/api/allocations/{$allocation->id}", [
                 'vehicle_id' => $replacementVehicle->id,
                 'driver_id' => $replacementDriver->id,
@@ -300,7 +299,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
         }
 
         $inbox = $this->actingAs($superAdmin, 'sanctum')
-            ->getJson('/api/trip-request-shares')
+            ->getJson('/api/trip-request-shares?per_page=3')
             ->assertOk()
             ->assertJsonCount(3, 'data')
             ->assertJsonPath('meta.total', 4)
@@ -316,7 +315,7 @@ class StaffReadOnlyAuthorizationTest extends TestCase
             ->deleteJson("/api/trip-request-shares/{$shareId}")
             ->assertOk();
 
-        $this->getJson('/api/trip-request-shares')
+        $this->getJson('/api/trip-request-shares?per_page=3')
             ->assertOk()
             ->assertJsonCount(3, 'data')
             ->assertJsonPath('meta.total', 3);

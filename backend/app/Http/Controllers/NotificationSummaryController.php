@@ -6,6 +6,7 @@ use App\Models\RescheduleRequest;
 use App\Models\VehicleMaintenance;
 use App\Models\VehicleRequest;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * GET /api/notifications/summary
@@ -16,7 +17,7 @@ use Illuminate\Http\JsonResponse;
  */
 class NotificationSummaryController extends Controller
 {
-    public function summary(): JsonResponse
+    public function summary(Request $request): JsonResponse
     {
         return response()->json([
             'data' => [
@@ -26,6 +27,8 @@ class NotificationSummaryController extends Controller
                 'open_maintenance' => VehicleMaintenance::where('status', 'in_progress')->count(),
                 // Faculty requests to change the date of a trip.
                 'pending_date_changes' => RescheduleRequest::where('status', 'pending')->count(),
+                // Trip requests and reports sent to me that I have not opened yet.
+                'unread_shares' => ShareReadController::unreadCount($request->user()->id),
             ],
         ]);
     }

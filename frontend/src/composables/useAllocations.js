@@ -3,6 +3,7 @@ import api, { errorMessage, unwrap } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { todayIso } from '@/lib/format'
 import { ACTIVE_STATUSES, findConflicts, resourceState } from '@/lib/allocations'
+import { useVehicles } from '@/composables/useVehicles'
 
 /**
  * Data for the allocation pages.
@@ -17,9 +18,10 @@ export function useAllocations() {
 
   const allocations = ref([])
   const dateChanges = ref([])
+  const approvedRequests = ref([])
 
-  // Administrators and staff only
-  const vehicles = ref([])
+  // Administrators and staff only. Vehicles are the same list every page uses (GET /vehicles).
+  const { vehicles, loadVehicles } = useVehicles()
   const drivers = ref([])
   const admins = ref([])
 
@@ -37,12 +39,14 @@ export function useAllocations() {
       // on this call, so the other lists below already show the updated status.
       const allocationRows = unwrap(await api.get('/allocations', { params: { per_page: 100 } }))
 
-      const [changeResponse, optionsResponse, adminsResponse] = await Promise.all([
-        auth.canApproveRequests ? api.get('/reschedule-requests') : Promise.resolve(null),
+      const [, changeResponse, optionsResponse, adminsResponse, approvedResponse] = await Promise.all([
+        canManage.value ? loadVehicles({ force: true }) : Promise.resolve(null),
+        auth.canManageTrips ? api.get('/reschedule-requests') : Promise.resolve(null),
         canManage.value
           ? api.get('/allocation-options', { params: { skip_completion: 1 } })
           : Promise.resolve(null),
         canManage.value ? api.get('/admins') : Promise.resolve(null),
+        canManage.value ? api.get('/vehicle-requests/approved') : Promise.resolve(null),
       ])
       const changeRows = changeResponse ? unwrap(changeResponse) : []
 
@@ -51,9 +55,9 @@ export function useAllocations() {
 
       if (canManage.value) {
         const options = unwrap(optionsResponse)
-        vehicles.value = options.vehicles
         drivers.value = options.drivers
         admins.value = unwrap(adminsResponse)
+        approvedRequests.value = unwrap(approvedResponse)
       }
     } catch (error) {
       loadError.value = errorMessage(error, 'Unable to load allocations.')
@@ -119,9 +123,12 @@ export function useAllocations() {
     const today = todayIso()
     return vehicles.value.map((vehicle) => ({
       ...vehicle,
+      // Vehicles under maintenance (or retired) cannot be assigned: grey dot.
       state: vehicle.available === false
         ? 'unavailable'
-        : resourceState('vehicle', vehicle.id, activeAllocations.value, today),
+        : ['maintenance', 'retired'].includes(vehicle.status)
+          ? 'grey'
+          : resourceState('vehicle', vehicle.id, activeAllocations.value, today),
     }))
   })
 
@@ -163,6 +170,7 @@ export function useAllocations() {
   return {
     allocations,
     dateChanges,
+    approvedRequests,
     vehicles,
     drivers,
     admins,
