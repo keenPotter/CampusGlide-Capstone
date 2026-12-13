@@ -118,17 +118,16 @@ export function useAllocations() {
     ...new Set(conflictedAllocations.value.map((allocation) => conflicts.value[allocation.id].text)),
   ])
 
-  // Availability is checked for today; admin-set periods and maintenance take precedence.
+  // Availability is checked for today:
+  // red = on a trip now (in progress), orange = has a scheduled trip today, green = available.
   const vehicleList = computed(() => {
     const today = todayIso()
     return vehicles.value.map((vehicle) => ({
       ...vehicle,
       // Vehicles under maintenance (or retired) cannot be assigned: grey dot.
-      state: vehicle.available === false
-        ? 'unavailable'
-        : ['maintenance', 'retired'].includes(vehicle.status)
-          ? 'grey'
-          : resourceState('vehicle', vehicle.id, activeAllocations.value, today),
+      state: ['maintenance', 'retired'].includes(vehicle.status)
+        ? 'grey'
+        : resourceState('vehicle', vehicle.id, activeAllocations.value, today),
     }))
   })
 
@@ -136,9 +135,7 @@ export function useAllocations() {
     const today = todayIso()
     return drivers.value.map((driver) => ({
       ...driver,
-      state: driver.available === false
-        ? 'unavailable'
-        : resourceState('driver', driver.id, activeAllocations.value, today),
+      state: resourceState('driver', driver.id, activeAllocations.value, today),
     }))
   })
 

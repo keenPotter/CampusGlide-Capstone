@@ -26,9 +26,13 @@ class DatabaseSeeder extends Seeder
         'users',
         'vehicles',
         'drivers',
+        'places',
+        'routes',
+        'route_stops',
         'vehicle_requests',
         'trips',
         'trip_status_updates',
+        'trip_riders',
         'allocations',
         'reschedule_requests',
         'shares',
@@ -36,7 +40,6 @@ class DatabaseSeeder extends Seeder
         'post_travel_reports',
         'fuel_usage_records',
         'preventive_maintenance_checklists',
-        'resource_unavailabilities',
     ];
 
     public function run(): void
@@ -54,6 +57,7 @@ class DatabaseSeeder extends Seeder
                 UserSeeder::class,
                 VehicleSeeder::class,
                 DriverSeeder::class,
+                RouteSeeder::class,
                 VehicleRequestSeeder::class,
                 TripSeeder::class,
                 AllocationSeeder::class,
@@ -65,6 +69,7 @@ class DatabaseSeeder extends Seeder
                 FuelUsageRecordSeeder::class,
                 PreventiveMaintenanceChecklistSeeder::class,
                 UatTesterSeeder::class,
+                RideSharingSeeder::class,
             ]);
         });
     }

@@ -18,7 +18,7 @@ class UpdateVehicleRequestStatusRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'status' => ['required', 'in:disapproved'],
+            'status' => ['required', 'in:approved,disapproved'],
             'remarks' => ['nullable', 'required_if:status,disapproved', 'string', 'max:500'],
         ];
     }
