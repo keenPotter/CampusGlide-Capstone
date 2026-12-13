@@ -278,6 +278,52 @@ class MaintenanceAllocationConflictTest extends TestCase
         $this->assertDatabaseCount('trips', 2);
     }
 
+    public function test_inclusive_request_can_use_resources_on_an_overlapping_full_exclusive_trip(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(5)->toDateString();
+        $vehicle = $this->createVehicle('available', 4);
+        $driver = $this->createDriver();
+        $existingTrip = $this->createTrip($vehicle, $driver, $date, '08:00:00', '17:00:00');
+        $existingTrip->vehicleRequest->update([
+            'number_of_passengers' => 4,
+            'trip_type' => 'exclusive',
+        ]);
+        $existingTrip->update(['trip_status' => 'in_progress']);
+        $inclusiveRequest = $this->createApprovedRequest($date, '08:30:00', '10:00:00');
+        $inclusiveRequest->update([
+            'number_of_passengers' => 2,
+            'trip_type' => 'inclusive',
+        ]);
+
+        $optionsUrl = '/api/allocation-options?' . http_build_query([
+            'start_date' => $date,
+            'end_date' => $date,
+            'start_time' => '08:30',
+            'end_time' => '10:00',
+            'trip_type' => 'inclusive',
+            'destination' => $inclusiveRequest->destination,
+            'passengers' => 2,
+            'skip_completion' => 1,
+        ]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson($optionsUrl)
+            ->assertOk()
+            ->assertJsonPath('vehicles.0.available', true)
+            ->assertJsonPath('drivers.0.available', true);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/allocations', [
+                'vehicle_request_id' => $inclusiveRequest->id,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseCount('trips', 2);
+    }
+
     public function test_back_to_back_trips_on_the_same_day_can_share_a_vehicle_and_driver(): void
     {
         $administrator = User::factory()->create(['role' => 'administrator']);

@@ -7,6 +7,7 @@ use App\Models\Driver;
 use App\Models\Trip;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\VehicleRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -229,6 +230,130 @@ class OnSiteVehicleRequestTest extends TestCase
             ->assertJsonValidationErrors('driver_id');
 
         $this->assertDatabaseCount('vehicle_requests', 0);
+    }
+
+    public function test_on_site_inclusive_assignment_can_reuse_resources_on_a_full_exclusive_trip(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(3)->toDateString();
+        $vehicle = Vehicle::create([
+            'plate_number' => 'ONSITE-003',
+            'vehicle_model' => 'Campus Van',
+            'vehicle_type' => 'Van',
+            'capacity' => 4,
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $driver = $this->makeDriver([
+            'first_name' => 'Casey',
+            'last_name' => 'Driver',
+            'license_number' => 'ONSITE-LICENSE-003',
+            'license_expiry_date' => now()->addYear()->toDateString(),
+            'is_available' => true,
+        ]);
+        $existingRequest = VehicleRequest::factory()->create([
+            'status' => 'approved',
+            'trip_date' => $date,
+            'trip_end_date' => $date,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '16:00:00',
+            'trip_type' => 'exclusive',
+            'number_of_passengers' => 4,
+        ]);
+        Trip::create([
+            'vehicle_request_id' => $existingRequest->id,
+            'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
+            'trip_date' => $date,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '16:00:00',
+            'destination' => $existingRequest->destination,
+            'purpose' => $existingRequest->purpose,
+            'trip_status' => 'in_progress',
+        ]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'trip_date' => $date,
+                'trip_end_date' => $date,
+                'trip_type' => 'inclusive',
+                'number_of_passengers' => 2,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'approved');
+
+        $this->assertDatabaseCount('trips', 2);
+    }
+
+    public function test_on_site_exclusive_assignment_cannot_exceed_shared_vehicle_capacity(): void
+    {
+        $administrator = User::factory()->create(['role' => 'administrator']);
+        $date = now()->addDays(3)->toDateString();
+        $vehicle = Vehicle::create([
+            'plate_number' => 'ONSITE-004',
+            'vehicle_model' => 'Campus Van',
+            'vehicle_type' => 'Van',
+            'capacity' => 4,
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $driver = $this->makeDriver([
+            'first_name' => 'Morgan',
+            'last_name' => 'Driver',
+            'license_number' => 'ONSITE-LICENSE-004',
+            'license_expiry_date' => now()->addYear()->toDateString(),
+            'is_available' => true,
+        ]);
+        $existingRequest = VehicleRequest::factory()->create([
+            'status' => 'approved',
+            'trip_date' => $date,
+            'trip_end_date' => $date,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '16:00:00',
+            'trip_type' => 'exclusive',
+            'number_of_passengers' => 2,
+        ]);
+        Trip::create([
+            'vehicle_request_id' => $existingRequest->id,
+            'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
+            'trip_date' => $date,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '16:00:00',
+            'destination' => $existingRequest->destination,
+            'purpose' => $existingRequest->purpose,
+            'trip_status' => 'in_progress',
+        ]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'trip_date' => $date,
+                'trip_end_date' => $date,
+                'trip_type' => 'exclusive',
+                'number_of_passengers' => 2,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertCreated();
+
+        $this->actingAs($administrator, 'sanctum')
+            ->postJson('/api/vehicle-requests/on-site', [
+                ...$this->requestData(),
+                'trip_date' => $date,
+                'trip_end_date' => $date,
+                'trip_type' => 'exclusive',
+                'number_of_passengers' => 1,
+                'vehicle_id' => $vehicle->id,
+                'driver_id' => $driver->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('vehicle_id');
+
+        $this->assertDatabaseCount('trips', 2);
     }
 
     private function requestData(): array
