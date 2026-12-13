@@ -125,6 +125,23 @@ class VehicleRequestController extends Controller
         );
     }
 
+    /**
+     * GET /api/vehicle-requests/approved
+     * Approved requests that are still waiting for a vehicle and driver.
+     */
+    public function approvedForAllocation()
+    {
+        $requests = VehicleRequest::query()
+            ->with(['requester', 'trip'])
+            ->where('status', 'approved')
+            ->whereDoesntHave('trip')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return VehicleRequestResource::collection($requests);
+    }
+
     public function store(StoreVehicleRequestRequest $request)
     {
         $vehicleRequest = VehicleRequest::create([
