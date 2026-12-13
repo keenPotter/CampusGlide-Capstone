@@ -38,6 +38,84 @@ class DriverAccountAllocationTest extends TestCase
             ->assertJsonCount(2, 'drivers');
     }
 
+    public function test_allocation_list_does_not_load_removed_route_sharing_relations(): void
+    {
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
+        $driver = $this->createDriver('Allocation', 'Driver', 'ACCOUNT-ALLOC-006');
+        $vehicle = Vehicle::create([
+            'plate_number' => 'ACCOUNT-ALLOC-006',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $tripDate = now()->addDays(5)->toDateString();
+        $vehicleRequest = VehicleRequest::factory()->create([
+            'status' => 'approved',
+            'trip_date' => $tripDate,
+            'trip_end_date' => $tripDate,
+        ]);
+        $trip = Trip::create([
+            'vehicle_request_id' => $vehicleRequest->id,
+            'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
+            'trip_date' => $tripDate,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '10:00:00',
+            'destination' => 'Test destination',
+            'purpose' => 'Test purpose',
+            'trip_status' => 'scheduled',
+        ]);
+        Allocation::create([
+            'trip_id' => $trip->id,
+            'allocated_by' => $administrator->id,
+            'allocation_date' => now(),
+        ]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/allocations')
+            ->assertOk()
+            ->assertJsonPath('data.0.trip.id', $trip->id);
+    }
+
+    public function test_approved_vehicle_request_list_only_returns_requests_waiting_for_allocation(): void
+    {
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);
+        $availableRequest = VehicleRequest::factory()->create(['status' => 'approved']);
+        VehicleRequest::factory()->create(['status' => 'pending']);
+
+        $driver = $this->createDriver('Approved', 'Driver', 'ACCOUNT-ALLOC-007');
+        $vehicle = Vehicle::create([
+            'plate_number' => 'ACCOUNT-ALLOC-007',
+            'vehicle_model' => 'Test Van',
+            'vehicle_type' => 'van',
+            'status' => 'available',
+            'is_active' => true,
+        ]);
+        $allocatedRequest = VehicleRequest::factory()->create([
+            'status' => 'approved',
+            'trip_date' => now()->addDays(5)->toDateString(),
+            'trip_end_date' => now()->addDays(5)->toDateString(),
+        ]);
+        Trip::create([
+            'vehicle_request_id' => $allocatedRequest->id,
+            'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
+            'trip_date' => $allocatedRequest->trip_date,
+            'departure_time' => '09:00:00',
+            'estimated_return_time' => '10:00:00',
+            'destination' => 'Test destination',
+            'purpose' => 'Test purpose',
+            'trip_status' => 'scheduled',
+        ]);
+
+        $this->actingAs($administrator, 'sanctum')
+            ->getJson('/api/vehicle-requests/approved')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $availableRequest->id);
+    }
+
     public function test_driver_with_deactivated_account_can_still_be_allocated(): void
     {
         $administrator = User::factory()->create(['role' => User::ROLE_ADMINISTRATOR]);

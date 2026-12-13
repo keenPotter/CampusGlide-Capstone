@@ -27,10 +27,6 @@ class AllocationController extends Controller
         'trip.driver',
         'trip.latestStatusUpdate',
         'trip.statusUpdates',
-        'trip.routeStop.route',
-        'trip.routeStop.place',
-        'trip.riders.vehicleRequest.requester',
-        'trip.riders.routeStop.place',
         'allocatedBy',
     ];
 

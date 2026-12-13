@@ -4,6 +4,7 @@ import { useAllocations } from '@/composables/useAllocations'
 import { useToast } from '@/composables/useToast'
 import { useNotificationStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
+import api, { errorMessage } from '@/lib/api'
 import {
   formatDate,
   requestDisplayStatus,
@@ -113,6 +114,11 @@ const editTarget = ref(null)
 // 'vehicle' or 'driver' while the "Remove" window is open.
 const removeKind = ref('')
 const availabilityOpen = ref(false)
+const historyVehicle = ref(null)
+const vehicleHistory = ref([])
+const vehicleHistoryMeta = ref(null)
+const vehicleHistoryLoading = ref(false)
+const vehicleHistoryError = ref('')
 
 // Vehicles and drivers on a scheduled or ongoing trip cannot be removed.
 const busyIds = computed(() => {
@@ -349,6 +355,36 @@ function onResourcesRemoved({ ids }) {
   removeKind.value = ''
 }
 
+async function loadVehicleHistory(page = 1) {
+  const vehicle = historyVehicle.value
+  if (!vehicle) return
+
+  vehicleHistoryLoading.value = true
+  vehicleHistoryError.value = ''
+
+  try {
+    const response = await api.get(`/vehicles/${vehicle.id}/history`, { params: { page } })
+    if (historyVehicle.value?.id !== vehicle.id) return
+    vehicleHistory.value = response.data.data
+    vehicleHistoryMeta.value = response.data.meta
+  } catch (error) {
+    if (historyVehicle.value?.id === vehicle.id) {
+      vehicleHistoryError.value = errorMessage(error, 'Unable to load vehicle history.')
+    }
+  } finally {
+    if (historyVehicle.value?.id === vehicle.id) {
+      vehicleHistoryLoading.value = false
+    }
+  }
+}
+
+function openVehicleHistory(vehicle) {
+  historyVehicle.value = vehicle
+  vehicleHistory.value = []
+  vehicleHistoryMeta.value = null
+  loadVehicleHistory()
+}
+
 </script>
 
 <template>
@@ -447,6 +483,14 @@ function onResourcesRemoved({ ids }) {
               <p class="truncate text-small font-medium text-ink">{{ vehicleLabel(item) }}</p>
               <p class="text-small text-ink-muted">Capacity: {{ item.capacity ?? '—' }}</p>
             </div>
+            <BaseButton
+              v-if="auth.isAdmin"
+              size="sm"
+              variant="ghost"
+              @click="openVehicleHistory(item)"
+            >
+              History
+            </BaseButton>
             <button
               v-if="canManageFleet"
               type="button"
@@ -805,6 +849,51 @@ function onResourcesRemoved({ ids }) {
       @close="availabilityOpen = false"
       @changed="onAvailabilityChanged"
     />
+
+    <BaseModal
+      :open="Boolean(historyVehicle)"
+      :title="historyVehicle ? `${vehicleLabel(historyVehicle)} history` : 'Vehicle history'"
+      subtitle="Trips, maintenance, fuel, inspections, reports, and vehicle changes."
+      @close="historyVehicle = null"
+    >
+      <div class="space-y-3">
+        <div v-if="vehicleHistoryLoading" class="flex justify-center p-8" role="status">
+          <div class="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-primary" />
+        </div>
+        <div
+          v-else-if="vehicleHistoryError"
+          class="rounded-card border border-red-200 bg-red-50 p-3 text-small text-red-800"
+          role="alert"
+        >
+          {{ vehicleHistoryError }}
+        </div>
+        <EmptyState
+          v-else-if="!vehicleHistory.length"
+          title="No vehicle history found"
+          message="Trips and vehicle records will appear here."
+        />
+        <ul v-else class="divide-y divide-line">
+          <li v-for="event in vehicleHistory" :key="event.id" class="py-3">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <p class="font-medium">{{ event.title }}</p>
+              <time class="text-small text-ink-muted">{{ formatDate(event.occurred_at) }}</time>
+            </div>
+            <p v-if="event.description" class="mt-1 text-small text-ink-muted">
+              {{ event.description }}
+            </p>
+            <p v-if="event.actor" class="mt-1 text-xs text-ink-muted">By {{ event.actor }}</p>
+          </li>
+        </ul>
+        <PaginationBar
+          v-if="vehicleHistoryMeta && !vehicleHistoryLoading && !vehicleHistoryError"
+          :meta="vehicleHistoryMeta"
+          @change="loadVehicleHistory"
+        />
+      </div>
+      <template #footer>
+        <BaseButton variant="outline" @click="historyVehicle = null">Close</BaseButton>
+      </template>
+    </BaseModal>
 
     <TripSharingModal
       ref="sharingRef"

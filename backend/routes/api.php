@@ -51,6 +51,8 @@ Route::middleware('auth:sanctum')->group(function () {
             ->whereNumber('allocation');
     });
     Route::middleware('role:super_admin,administrator,staff,faculty')->group(function () {
+        Route::middleware('role:super_admin,administrator,staff')
+            ->get('/vehicle-requests/approved', [VehicleRequestController::class, 'approvedForAllocation']);
         Route::get('/vehicle-requests', [VehicleRequestController::class, 'index']);
         Route::get('/vehicle-requests/{vehicleRequest}', [VehicleRequestController::class, 'show'])
             ->whereNumber('vehicleRequest');
