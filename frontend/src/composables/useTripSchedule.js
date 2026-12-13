@@ -1,6 +1,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import api, { errorMessage } from '@/lib/api'
-import { formatDate, formatTime, parseDate, toDateString, TRIP_TYPE_LABELS } from '@/lib/format'
+import {
+  formatDate,
+  formatTime,
+  parseDate,
+  toDateString,
+  TRIP_TYPE_LABELS,
+} from '@/lib/format'
 import {
   dateIsWithinTrip,
   driverContact,
@@ -291,6 +297,19 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     return getTripsForDate(dateForDay(day)).length
   }
 
+  function getDepartureTimeForDate(day) {
+    const trips = getTripsForDate(dateForDay(day))
+    if (!trips.length) return ''
+
+    const earliestTrip = [...trips].sort((a, b) =>
+      String(a.departure_time || '99:99:99').localeCompare(
+        String(b.departure_time || '99:99:99'),
+      ),
+    )[0]
+
+    return String(earliestTrip?.departure_time || '').slice(0, 5)
+  }
+
   function openDate(date) {
     const trips = getTripsForDate(date)
     if (!trips.length) return
@@ -429,6 +448,7 @@ export function useTripSchedule({ tripsEndpoint = '/trips' } = {}) {
     getCalendarDateForDay: dateForDay,
     isScheduled,
     getTripCountForDate,
+    getDepartureTimeForDate,
     hasNewTripOnDate,
     getTripsForDate,
     openDay,

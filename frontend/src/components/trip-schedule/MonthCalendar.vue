@@ -1,6 +1,7 @@
 <script setup>
 import BaseCard from '@/components/ui/BaseCard.vue'
 import CalendarHeader from '@/components/trip-schedule/CalendarHeader.vue'
+import { formatCompactTime, formatTime } from '@/lib/format'
 
 const props = defineProps({
   tripType: { type: String, required: true },
@@ -10,12 +11,12 @@ const props = defineProps({
   daysInMonth: { type: Number, required: true },
   isScheduled: { type: Function, required: true },
   getTripCountForDate: { type: Function, required: true },
+  getDepartureTimeForDate: { type: Function, required: true },
   getCalendarDateForDay: { type: Function, required: true },
   isToday: { type: Function, required: true },
   isSelectedDate: { type: Function, required: true },
   hasNewTripOnDate: { type: Function, required: true },
   isHighlighted: { type: Function, required: true },
-  multipleTripLabel: { type: String, default: 'Reserve' },
 })
 
 const emit = defineEmits(['change-month', 'open-day'])
@@ -39,6 +40,14 @@ function dayClass(day) {
         : '',
     props.isHighlighted(day) ? 'z-10 animate-pulse ring-4 ring-yellow-400 ring-offset-2' : '',
   ]
+}
+
+function departureLabel(day) {
+  return formatTime(props.getDepartureTimeForDate(day))
+}
+
+function departureBadge(day) {
+  return formatCompactTime(props.getDepartureTimeForDate(day))
 }
 </script>
 
@@ -64,7 +73,7 @@ function dayClass(day) {
         v-for="day in daysInMonth"
         :key="day"
         type="button"
-        class="group relative flex h-12 flex-col items-center justify-start rounded-card border pt-2 text-body transition disabled:cursor-default sm:h-14"
+        class="group relative flex h-12 flex-col items-center justify-start rounded-card border pt-1.5 text-small transition disabled:cursor-default sm:h-14 sm:pt-2 sm:text-body"
         :class="dayClass(day)"
         :data-calendar-date="getCalendarDateForDay(day)"
         :disabled="!isScheduled(day)"
@@ -73,11 +82,16 @@ function dayClass(day) {
         <span>{{ day }}</span>
 
         <span
-          v-if="getTripCountForDate(day) >= 2"
-          class="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-green-700 px-2 py-0.5 text-[9px] font-semibold leading-3 text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:text-[10px]"
-          :aria-label="`${getTripCountForDate(day)} scheduled trips`"
+          v-if="isScheduled(day)"
+          class="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-green-700 px-1 py-0.5 text-[8px] font-semibold tabular-nums leading-3 text-white shadow-sm sm:px-1.5 sm:text-[9px]"
+          :aria-label="getTripCountForDate(day) === 1
+            ? `Scheduled departure ${departureLabel(day)}`
+            : `${getTripCountForDate(day)} scheduled trips. Earliest departure ${departureLabel(day)}`"
+          :title="getTripCountForDate(day) === 1
+            ? `Scheduled departure: ${departureLabel(day)}`
+            : `Earliest departure: ${departureLabel(day)} (${getTripCountForDate(day)} trips)`"
         >
-          {{ multipleTripLabel }}
+          {{ departureBadge(day) }}
         </span>
 
         <span

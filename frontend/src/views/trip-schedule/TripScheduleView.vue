@@ -103,6 +103,7 @@ const {
   getCalendarDateForDay,
   isScheduled,
   getTripCountForDate,
+  getDepartureTimeForDate,
   hasNewTripOnDate,
   getTripsForDate,
   openDay,
@@ -251,6 +252,7 @@ onMounted(() => {
         :days-in-month="daysInMonth"
         :is-scheduled="isScheduled"
         :get-trip-count-for-date="getTripCountForDate"
+        :get-departure-time-for-date="getDepartureTimeForDate"
         :get-calendar-date-for-day="getCalendarDateForDay"
         :is-today="isToday"
         :is-selected-date="isSelectedDate"

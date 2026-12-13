@@ -32,7 +32,7 @@ const eventTone = {
     />
 
     <div class="overflow-x-auto">
-      <div class="grid grid-cols-[repeat(7,minmax(90px,1fr))] gap-2">
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
         <div
           v-for="day in weekDays"
           :key="day.date"
