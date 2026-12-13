@@ -11,7 +11,7 @@ defineEmits(['prev', 'next'])
 
 <template>
   <div
-    class="mb-3 flex items-center justify-center gap-3 rounded-card p-2"
+    class="mb-3 flex items-center justify-between gap-2 rounded-card p-2"
     :class="tripType === 'exclusive' ? 'bg-secondary-50' : 'bg-primary-50'"
   >
     <h2 class="min-w-0 text-center text-section-title">{{ title }}</h2>

@@ -22,7 +22,7 @@ const emit = defineEmits(['close'])
         @click.self="emit('close')"
       >
         <div
-          class="max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-card bg-white shadow-pop sm:max-h-[90vh] sm:max-w-lg"
+            class="max-h-[calc(100dvh-2rem-env(safe-area-inset-bottom))] w-full overflow-y-auto overscroll-contain rounded-card bg-white shadow-pop sm:max-h-[90vh] sm:max-w-lg"
         >
           <header class="flex items-start justify-between gap-4 border-b border-line px-4 py-4 sm:px-card sm:py-card">
             <div class="min-w-0">

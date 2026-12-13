@@ -58,8 +58,11 @@
   body {
     @apply bg-surface text-body text-ink antialiased;
     font-family: var(--font-sans);
+    width: 100%;
+    max-width: 100%;
     min-width: 320px;
     min-height: 100vh;
+    overflow-x: hidden;
   }
 
   #app {

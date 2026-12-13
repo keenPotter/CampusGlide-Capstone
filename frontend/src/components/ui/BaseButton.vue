@@ -22,7 +22,7 @@ const variants = {
 const classes = computed(() => [
   'inline-flex items-center justify-center gap-2 rounded-card font-medium transition',
   'disabled:cursor-not-allowed disabled:opacity-50',
-  props.size === 'sm' ? 'h-8 px-2 text-small md:h-9 md:px-3' : 'h-control px-4 md:px-5 text-body',
+  props.size === 'sm' ? 'h-control px-3 text-small md:h-9 md:px-3' : 'h-control px-4 md:px-5 text-body',
   props.block ? 'w-full' : '',
   variants[props.variant] ?? variants.primary,
 ])

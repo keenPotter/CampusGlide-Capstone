@@ -67,6 +67,16 @@ export function formatTime(value) {
   return date.toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' })
 }
 
+export function formatCompactTime(value) {
+  if (!value) return ''
+  const [hours, minutes] = String(value).split(':').map(Number)
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return ''
+
+  const period = hours >= 12 ? 'pm' : 'am'
+  const hour12 = hours % 12 || 12
+  return `${hour12}:${String(minutes).padStart(2, '0')}${period}`
+}
+
 /** Normalises "07:30:00" -> "07:30" for <input type="time"> and H:i validation. */
 export function toTimeInput(value) {
   if (!value) return ''

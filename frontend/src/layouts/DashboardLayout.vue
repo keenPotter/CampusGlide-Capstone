@@ -175,7 +175,7 @@ function closeSidebar() {
 <template>
   <div class="min-h-screen bg-surface">
     <!-- Mobile + Tablet Header (hamburger) -->
-    <header class="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-line bg-white px-page lg:hidden">
+    <header class="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-line bg-white px-page pt-[env(safe-area-inset-top)] lg:hidden">
       <button
         type="button"
         class="relative rounded-card p-2 text-ink-muted hover:bg-neutral-100"
@@ -302,7 +302,7 @@ function closeSidebar() {
         </div>
       </header>
 
-      <main class="min-w-0 p-page pb-20 lg:pb-page">
+      <main class="min-w-0 p-page pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-page">
         <slot />
       </main>
     </div>
