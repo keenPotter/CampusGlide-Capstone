@@ -231,6 +231,54 @@ class AllocationController extends Controller
         $driver = Driver::findOrFail($request->driver_id);
 
         $approving = $request->boolean('approve_request') && $vehicleRequest->status === 'pending';
+        $scheduledDepartureTime = $request->input('scheduled_departure_time');
+        $adjustmentReason = trim((string) $request->input('departure_time_adjustment_reason', ''));
+
+        if (
+            $scheduledDepartureTime !== null
+            && ! $request->user()->hasRole('super_admin', 'administrator')
+        ) {
+            abort(403, 'Only Admins may adjust a departure time during approval.');
+        }
+
+        $departureTimeChanged = $scheduledDepartureTime !== null
+            && substr((string) $vehicleRequest->departure_time, 0, 5) !== $scheduledDepartureTime;
+
+        if ($departureTimeChanged && ! $approving) {
+            throw ValidationException::withMessages([
+                'scheduled_departure_time' => 'Departure time can only be adjusted while approving a pending request.',
+            ]);
+        }
+
+        if (! $departureTimeChanged && $request->filled('departure_time_adjustment_reason')) {
+            throw ValidationException::withMessages([
+                'departure_time_adjustment_reason' => 'A reason is only needed when the departure time changes.',
+            ]);
+        }
+
+        if ($departureTimeChanged && $adjustmentReason === '') {
+            throw ValidationException::withMessages([
+                'departure_time_adjustment_reason' => 'Please provide a reason for changing the departure time.',
+            ]);
+        }
+
+        if ($departureTimeChanged) {
+            $endDate = $vehicleRequest->trip_end_date?->toDateString()
+                ?? $vehicleRequest->trip_date?->toDateString();
+            $returnTime = substr((string) $vehicleRequest->estimated_return_time, 0, 5);
+            if (
+                $endDate === $vehicleRequest->trip_date?->toDateString()
+                && $returnTime !== ''
+                && $scheduledDepartureTime >= $returnTime
+            ) {
+                throw ValidationException::withMessages([
+                    'scheduled_departure_time' => 'Departure time must be before the estimated return time.',
+                ]);
+            }
+        } else {
+            $scheduledDepartureTime = null;
+            $adjustmentReason = null;
+        }
 
         $allocation = $this->allocations->allocateRequest(
             $vehicleRequest,
@@ -238,7 +286,10 @@ class AllocationController extends Controller
             $driver,
             (int) $request->user()->id,
             $request->notes,
-            $approving
+            $approving,
+            null,
+            $scheduledDepartureTime,
+            $adjustmentReason
         );
 
         return (new AllocationResource($allocation->load(self::WITH)))

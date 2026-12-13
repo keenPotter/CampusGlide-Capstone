@@ -61,6 +61,12 @@ const canReschedule = computed(() => props.allocation.status === 'scheduled' && 
     </div>
 
     <p v-if="allocation.notes" class="text-small italic text-ink-muted">Note: {{ allocation.notes }}</p>
+    <p
+      v-if="allocation.departure_time_adjustment_reason"
+      class="text-small text-ink-muted"
+    >
+      Departure time adjustment reason: {{ allocation.departure_time_adjustment_reason }}
+    </p>
 
     <p
       v-if="pendingChange"

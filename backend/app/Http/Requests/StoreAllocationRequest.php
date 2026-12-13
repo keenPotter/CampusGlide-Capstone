@@ -21,6 +21,16 @@ class StoreAllocationRequest extends FormRequest
             'notes' => ['nullable', 'string', 'max:500'],
             // Sent when the administrator approves a pending request and assigns it in one step.
             'approve_request' => ['sometimes', 'boolean'],
+            'scheduled_departure_time' => [
+                'sometimes',
+                'required',
+                'date_format:H:i',
+            ],
+            'departure_time_adjustment_reason' => [
+                'nullable',
+                'string',
+                'max:500',
+            ],
         ];
     }
 

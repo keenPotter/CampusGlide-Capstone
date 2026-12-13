@@ -44,10 +44,38 @@ class AllocationService
         int $allocatedBy,
         ?string $notes = null,
         bool $approvePending = false,
-        ?string $decisionNote = null
+        ?string $decisionNote = null,
+        ?string $scheduledDepartureTime = null,
+        ?string $departureTimeAdjustmentReason = null
     ): Allocation {
-        return DB::transaction(function () use ($vehicleRequest, $vehicle, $driver, $allocatedBy, $notes, $approvePending, $decisionNote) {
-            $this->assertAssignable($vehicleRequest, $vehicle, $driver, null, null, $approvePending);
+        return DB::transaction(function () use (
+            $vehicleRequest,
+            $vehicle,
+            $driver,
+            $allocatedBy,
+            $notes,
+            $approvePending,
+            $decisionNote,
+            $scheduledDepartureTime,
+            $departureTimeAdjustmentReason
+        ) {
+            $requestedDepartureTime = (string) ($vehicleRequest->departure_time ?: '00:00:00');
+            $departureTimeChanged = $scheduledDepartureTime !== null
+                && substr($scheduledDepartureTime, 0, 5) !== substr($requestedDepartureTime, 0, 5);
+            $effectiveDepartureTime = $departureTimeChanged
+                ? $scheduledDepartureTime
+                : $requestedDepartureTime;
+
+            $this->assertAssignable(
+                $vehicleRequest,
+                $vehicle,
+                $driver,
+                null,
+                null,
+                $approvePending,
+                null,
+                $departureTimeChanged ? $effectiveDepartureTime : null
+            );
 
             if ($approvePending && $vehicleRequest->status === 'pending') {
                 $vehicleRequest->update([
@@ -62,7 +90,7 @@ class AllocationService
                 'vehicle_id' => $vehicle->id,
                 'driver_id' => $driver->id,
                 'trip_date' => $vehicleRequest->trip_date,
-                'departure_time' => $vehicleRequest->departure_time,
+                'departure_time' => $effectiveDepartureTime,
                 'estimated_return_time' => $vehicleRequest->estimated_return_time,
                 'trip_status' => 'scheduled',
             ];
@@ -93,14 +121,16 @@ class AllocationService
                 $trip = Trip::create(['vehicle_request_id' => $vehicleRequest->id, ...$schedule]);
             }
 
-            $allocation = Allocation::updateOrCreate(
-                ['trip_id' => $trip->id],
-                [
-                    'allocated_by' => $allocatedBy,
-                    'allocation_date' => now(),
-                    'notes' => $notes,
-                ]
-            );
+            $allocationData = [
+                'allocated_by' => $allocatedBy,
+                'allocation_date' => now(),
+                'notes' => $notes,
+            ];
+            if ($departureTimeChanged) {
+                $allocationData['departure_time_adjustment_reason'] = $departureTimeAdjustmentReason;
+            }
+
+            $allocation = Allocation::updateOrCreate(['trip_id' => $trip->id], $allocationData);
 
             // Manual availability periods are independent from trip assignment records.
             return $allocation;
@@ -503,7 +533,8 @@ class AllocationService
         ?Trip $currentTrip = null,
         ?string $newDate = null,
         bool $allowPending = false,
-        ?string $newEndDate = null
+        ?string $newEndDate = null,
+        ?string $newDepartureTime = null
     ): void {
         Vehicle::query()->whereKey($vehicle->id)->lockForUpdate()->firstOrFail();
         Driver::query()->whereKey($driver->id)->lockForUpdate()->firstOrFail();
@@ -523,7 +554,7 @@ class AllocationService
             $driver,
             $startDate,
             $endDate,
-            (string) ($vehicleRequest->departure_time ?: '00:00:00'),
+            $newDepartureTime ?? (string) ($vehicleRequest->departure_time ?: '00:00:00'),
             $vehicleRequest->estimated_return_time,
             $currentTrip?->id
         );

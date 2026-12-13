@@ -54,7 +54,7 @@ watch(
       trip_date: request.trip_date ?? todayIso(),
       trip_end_date: request.trip_end_date ?? todayIso(),
       trip_type: request.trip_type ?? 'inclusive',
-      departure_time: toTimeInput(request.departure_time),
+      departure_time: toTimeInput(request.scheduled_departure_time || request.departure_time),
       estimated_return_time: toTimeInput(request.return_time),
       passengers: request.passengers ?? '',
       number_of_passengers: request.number_of_passengers ?? 1,
@@ -161,8 +161,10 @@ async function save() {
               <dd class="mt-1 text-ink">{{ formatDate(request?.trip_end_date) }}</dd>
             </div>
             <div>
-              <dt class="text-ink-muted">Time of departure</dt>
-              <dd class="mt-1 text-ink">{{ formatTime(request?.departure_time) }}</dd>
+              <dt class="text-ink-muted">Confirmed departure</dt>
+              <dd class="mt-1 text-ink">
+                {{ formatTime(request?.scheduled_departure_time || request?.departure_time) }}
+              </dd>
             </div>
             <div>
               <dt class="text-ink-muted">Estimated return</dt>

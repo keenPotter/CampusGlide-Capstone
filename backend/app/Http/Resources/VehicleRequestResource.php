@@ -34,6 +34,10 @@ class VehicleRequestResource extends JsonResource
             'travel_days' => $this->travel_days,
             'trip_type' => $this->trip_type,
             'departure_time' => $this->departure_time,
+            'scheduled_departure_time' => $trip
+                && in_array($trip->trip_status, ['scheduled', 'in_progress', 'completed'], true)
+                    ? $trip->departure_time
+                    : null,
             'return_time' => $this->estimated_return_time,
             'passengers' => $this->passengers,
             'number_of_passengers' => $this->number_of_passengers,
