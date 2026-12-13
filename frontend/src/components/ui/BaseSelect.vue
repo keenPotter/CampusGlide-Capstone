@@ -27,14 +27,19 @@ const menuId = useId()
 const selectedOption = computed(() =>
   props.options.find((option) => String(option.value) === String(props.modelValue)),
 )
+const menuOptions = computed(() =>
+  props.allowEmpty
+    ? [{ value: '', label: props.placeholder, primaryLabel: props.placeholder }, ...props.options]
+    : props.options,
+)
 const selectedLabel = computed(() =>
   selectedOption.value?.primaryLabel || selectedOption.value?.label || props.placeholder,
 )
 
 function firstEnabledIndex(start = 0, direction = 1) {
-  for (let offset = 0; offset < props.options.length; offset += 1) {
-    const index = (start + offset * direction + props.options.length) % props.options.length
-    if (!props.options[index].disabled) return index
+  for (let offset = 0; offset < menuOptions.value.length; offset += 1) {
+    const index = (start + offset * direction + menuOptions.value.length) % menuOptions.value.length
+    if (!menuOptions.value[index].disabled) return index
   }
 
   return -1
@@ -80,7 +85,7 @@ async function focusOption(index) {
 async function openMenu() {
   if (props.disabled || isOpen.value) return
 
-  const selectedIndex = props.options.findIndex(
+  const selectedIndex = menuOptions.value.findIndex(
     (option) => String(option.value) === String(props.modelValue) && !option.disabled,
   )
   activeIndex.value = selectedIndex >= 0 ? selectedIndex : firstEnabledIndex()
@@ -103,7 +108,7 @@ function chooseOption(option) {
 
 function moveActiveOption(direction) {
   if (activeIndex.value < 0) return
-  const start = (activeIndex.value + direction + props.options.length) % props.options.length
+  const start = (activeIndex.value + direction + menuOptions.value.length) % menuOptions.value.length
   const next = firstEnabledIndex(start, direction)
   if (next >= 0) focusOption(next)
 }
@@ -123,7 +128,7 @@ function handleMenuKeydown(event) {
     closeMenu(true)
   } else if (event.key === 'Enter' && activeIndex.value >= 0) {
     event.preventDefault()
-    chooseOption(props.options[activeIndex.value])
+    chooseOption(menuOptions.value[activeIndex.value])
   }
 }
 
@@ -172,6 +177,7 @@ onBeforeUnmount(removeOpenListeners)
         ref="trigger"
         type="button"
         class="field-control flex items-center justify-between gap-3 text-left"
+        style="height: 56px; min-height: 56px"
         :class="[
           error ? 'field-error' : '',
           disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
@@ -215,7 +221,7 @@ onBeforeUnmount(removeOpenListeners)
           @focusout="handleFocusOut"
         >
           <button
-            v-for="(option, index) in options"
+            v-for="(option, index) in menuOptions"
             :key="option.value"
             :ref="(element) => setOptionElement(element, index)"
             type="button"

@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 /**
  * Rules checked before a vehicle and driver are assigned to a trip:
  *  - Vehicle maintenance and admin-set date ranges block the relevant resource.
- *  - Inclusive trips can reuse resources for additional runs.
+ *  - Inclusive requests can reuse resources regardless of overlapping trips.
  *  - Exclusive requests can join an active exclusive assignment until vehicle capacity is reached.
  *
  * When an ACTIVE trip is reassigned, the vehicle or driver that is not being
@@ -559,8 +559,8 @@ class AllocationService
     }
 
     /**
-     * Maintenance and admin-set periods block resources; inclusive trips can be reused and exclusive
-     * trip assignments accept additional exclusive requests only while vehicle seats remain.
+     * Maintenance and admin-set periods block resources. Inclusive requests can reuse resources;
+     * exclusive requests can join an exclusive assignment only while vehicle seats remain.
      *
      * @return array{
      *     unavailable: array{vehicles: array<int,string>, drivers: array<int,string>},
@@ -663,12 +663,13 @@ class AllocationService
                 ];
             }
 
-            $reusableInclusive = fn (Trip $trip) => $this->isReusableInclusiveTrip($trip);
-            $blockingTrips = $overlappingTrips->reject($reusableInclusive)->values();
+            $reusableForRequest = fn (Trip $trip) => $tripType === 'inclusive'
+                || $this->isReusableInclusiveTrip($trip);
+            $blockingTrips = $overlappingTrips->reject($reusableForRequest)->values();
             $shareableGroups = [];
             $blockedGroupReasons = [];
 
-            foreach ($overlappingTrips->filter($reusableInclusive) as $trip) {
+            foreach ($overlappingTrips->filter($reusableForRequest) as $trip) {
                 $note = 'Available for another inclusive run to ' . ($trip->destination ?: 'the scheduled destination');
                 $availableNotes['vehicles'][$trip->vehicle_id] ??= $note;
                 $availableNotes['drivers'][$trip->driver_id] ??= $note;
@@ -772,7 +773,7 @@ class AllocationService
             }
 
             foreach ($overlappingTrips as $trip) {
-                if ($reusableInclusive($trip)) {
+                if ($reusableForRequest($trip)) {
                     continue;
                 }
 
@@ -811,6 +812,10 @@ class AllocationService
         ?string $endTime,
         ?int $ignoreTripId
     ): void {
+        if ($vehicleRequest->trip_type === 'inclusive') {
+            return;
+        }
+
         $trips = $this->busyTrips($startDate, $endDate, $ignoreTripId)
             ->with(['vehicleRequest', 'statusUpdates', 'latestStatusUpdate'])
             ->get();

@@ -406,11 +406,12 @@ function closeConflict() {
         >
           {{ assignmentError }}
         </p>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="flex flex-col gap-3">
           <BaseSelect
             v-model="form.vehicle_id"
             label="Available Vehicle"
             :options="vehicleOptions"
+            rich-options
             :placeholder="scheduleReady ? 'Leave unassigned' : 'Enter a valid schedule first'"
             :disabled="!scheduleReady || loadingOptions || Boolean(optionsError)"
             :error="errors.vehicle_id"
@@ -427,6 +428,7 @@ function closeConflict() {
             v-model="form.driver_id"
             label="Available Driver"
             :options="driverOptions"
+            rich-options
             :placeholder="scheduleReady ? 'Leave unassigned' : 'Enter a valid schedule first'"
             :disabled="!scheduleReady || loadingOptions || Boolean(optionsError)"
             :error="errors.driver_id"

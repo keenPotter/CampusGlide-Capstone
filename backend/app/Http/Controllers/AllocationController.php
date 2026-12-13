@@ -120,7 +120,8 @@ class AllocationController extends Controller
      * Fills the allocation page's vehicle and driver choices (route middleware).
      * - vehicles and drivers: every fleet vehicle and driver profile
      * - active maintenance and admin-set unavailable periods block the selected dates
-     * - inclusive trips may be reused, and exclusive trips may be shared until vehicle capacity is reached
+     * - inclusive requests may reuse resources despite overlapping trips
+     * - exclusive requests may share an assignment until vehicle capacity is reached
      *
      * Query params (all optional):
      *   ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD  the dates to check (default: today)
