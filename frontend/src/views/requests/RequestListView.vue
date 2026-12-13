@@ -107,7 +107,7 @@ const requestDetailRows = computed(() => {
     { label: 'End of travel', value: formatDate(request.trip_end_date) },
     { label: 'Days of travel', value: request.travel_days ?? '—' },
     { label: 'Trip type', value: request.trip_type },
-    { label: 'Time of departure', value: formatTime(request.departure_time) },
+    { label: 'Time of departure', value: departureTimeText(request) },
     { label: 'Estimated return', value: formatTime(request.return_time) },
     { label: 'Authorized passengers', value: request.passengers },
     { label: 'Number of passengers', value: request.number_of_passengers ?? '—' },
@@ -118,6 +118,16 @@ const requestDetailRows = computed(() => {
 
 function requesterName(request) {
   return request.requester_name || fullName(request.requested_by) || '—'
+}
+
+function departureTimeText(request) {
+  const scheduled = request.scheduled_departure_time
+  if (!scheduled) return formatTime(request.departure_time)
+  if (String(scheduled).slice(0, 5) === String(request.departure_time).slice(0, 5)) {
+    return formatTime(scheduled)
+  }
+
+  return `Confirmed ${formatTime(scheduled)} · requested ${formatTime(request.departure_time)}`
 }
 
 // Reset the filters too, because the store is shared with other pages.
@@ -407,7 +417,7 @@ function onDisapproved() {
           </div>
           <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
             <span class="card-row-label shrink-0">Departure</span>
-            <span class="min-w-0 flex-1 text-right text-small text-ink">{{ formatTime(request.departure_time) }}</span>
+            <span class="min-w-0 flex-1 text-right text-small text-ink">{{ departureTimeText(request) }}</span>
           </div>
           <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
             <span class="card-row-label shrink-0">Passengers</span>
@@ -517,7 +527,7 @@ function onDisapproved() {
                   ({{ request.travel_days }} days)
                 </span>
               </p>
-              <p class="text-ink-muted">{{ formatTime(request.departure_time) }}</p>
+              <p class="text-ink-muted">{{ departureTimeText(request) }}</p>
             </td>
             <td class="px-2 py-3 align-top text-small xl:px-card">{{ request.number_of_passengers ?? '—' }}</td>
             <td class="px-2 py-3 align-top xl:px-card">

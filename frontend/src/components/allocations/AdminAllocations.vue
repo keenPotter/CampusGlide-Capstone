@@ -39,8 +39,6 @@ import QuickAddModal from '@/components/allocations/QuickAddModal.vue'
 import EditResourceModal from '@/components/allocations/EditResourceModal.vue'
 import RemoveResourcesModal from '@/components/allocations/RemoveResourcesModal.vue'
 import ResourceAvailabilityModal from '@/components/allocations/ResourceAvailabilityModal.vue'
-import TripSharingModal from '@/components/allocations/TripSharingModal.vue'
-import RoutesModal from '@/components/allocations/RoutesModal.vue'
 import { Pencil } from 'lucide-vue-next'
 
 // The allocation page for administrators.
@@ -87,16 +85,6 @@ const editing = ref(null)
 const viewTarget = ref(null)
 const printTarget = ref(null)
 const assigningRequest = ref(null)
-
-// Shared ride window: the allocation while open. Routes window: Admins only.
-const sharingTarget = ref(null)
-const routesOpen = ref(false)
-const sharingRef = ref(null)
-
-// Sharing applies to trips that have not finished yet.
-function canShare(allocation) {
-  return auth.isAdministratorOrStaff && ['scheduled', 'in_progress'].includes(allocation?.status)
-}
 
 function ridersOf(allocation) {
   return allocation?.trip?.sharing?.riders ?? []
@@ -297,23 +285,6 @@ async function onAssigned() {
   assigningRequest.value = null
   await reload()
   toast.success(`Request #${request.id} scheduled.`)
-}
-
-// Removing a rider puts its request back in the approved list, so the page data is reloaded.
-async function onSharingSaved(updated, { keepOpen = false } = {}) {
-  allocations.value = allocations.value.map((item) => (item.id === updated.id ? updated : item))
-  if (keepOpen) {
-    sharingTarget.value = updated
-    toast.success('Rider removed.')
-  } else {
-    sharingTarget.value = null
-    toast.success(updated.trip?.sharing?.is_shareable ? 'Trip marked as shareable.' : 'Sharing turned off.')
-  }
-  await reload()
-}
-
-function onRoutesChanged() {
-  sharingRef.value?.loadRoutes()
 }
 
 function openPrint(allocation) {
@@ -684,14 +655,6 @@ function openVehicleHistory(vehicle) {
               >
                 Reassign
               </BaseButton>
-              <BaseButton
-                v-if="canShare(row.allocation)"
-                size="sm"
-                variant="ghost"
-                @click="sharingTarget = row.allocation"
-              >
-                Share
-              </BaseButton>
               <BaseButton size="sm" variant="ghost" @click="openView(row)">
                 View
               </BaseButton>
@@ -894,22 +857,6 @@ function openVehicleHistory(vehicle) {
         <BaseButton variant="outline" @click="historyVehicle = null">Close</BaseButton>
       </template>
     </BaseModal>
-
-    <TripSharingModal
-      ref="sharingRef"
-      :allocation="sharingTarget"
-      :can-manage-routes="auth.isAdmin"
-      @close="sharingTarget = null"
-      @saved="onSharingSaved"
-      @manage-routes="routesOpen = true"
-    />
-
-    <RoutesModal
-      v-if="auth.isAdmin"
-      :open="routesOpen"
-      @close="routesOpen = false"
-      @changed="onRoutesChanged"
-    />
 
     <PrintableTripRequest
       :allocation="printTarget"

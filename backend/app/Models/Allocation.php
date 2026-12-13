@@ -19,6 +19,7 @@ class Allocation extends Model
         'allocated_by',
         'allocation_date',
         'notes',
+        'departure_time_adjustment_reason',
         'ruv_number',
     ];
 

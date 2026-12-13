@@ -42,6 +42,9 @@ const canEdit = computed(
 const rows = computed(() => {
   if (!request.value) return []
   const value = request.value
+  const hasScheduledDeparture = Boolean(value.scheduled_departure_time)
+  const departureTimeChanged = hasScheduledDeparture
+    && String(value.scheduled_departure_time).slice(0, 5) !== String(value.departure_time).slice(0, 5)
 
   return [
     { label: 'Requesting official', value: fullName(value.requested_by) },
@@ -51,7 +54,17 @@ const rows = computed(() => {
     { label: 'End of travel', value: formatDate(value.trip_end_date) },
     { label: 'Days of travel', value: value.travel_days ?? '—' },
     { label: 'Inclusive / Exclusive', value: value.trip_type },
-    { label: 'Time of departure', value: formatTime(value.departure_time) },
+    {
+      label: departureTimeChanged
+        ? 'Requested departure'
+        : hasScheduledDeparture
+          ? 'Confirmed departure'
+          : 'Time of departure',
+      value: formatTime(value.departure_time),
+    },
+    ...(departureTimeChanged
+      ? [{ label: 'Confirmed departure', value: formatTime(value.scheduled_departure_time) }]
+      : []),
     { label: 'Estimated return', value: formatTime(value.return_time) },
     { label: 'Authorized passengers', value: value.passengers },
     { label: 'Number of passengers', value: value.number_of_passengers ?? '—' },

@@ -64,6 +64,7 @@ class AllocationResource extends JsonResource
             'allocated_by' => $this->allocatedBy?->full_name,
             'allocation_date' => $this->allocation_date,
             'notes' => $this->notes,
+            'departure_time_adjustment_reason' => $this->departure_time_adjustment_reason,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

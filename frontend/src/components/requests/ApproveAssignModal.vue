@@ -11,10 +11,12 @@ import {
 } from '@/lib/allocations'
 import { useNotificationStore } from '@/stores/notifications'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import ConflictModal from '@/components/allocations/ConflictModal.vue'
+import { useAuthStore } from '@/stores/auth'
 
 // Assigns a vehicle and driver to a request; approval is optional for existing Admin workflows.
 // The modal is open when `request` is set. `done` is sent after it was saved.
@@ -29,8 +31,15 @@ const props = defineProps({
 const emit = defineEmits(['close', 'done'])
 
 const notifications = useNotificationStore()
+const auth = useAuthStore()
 
-const form = reactive({ vehicle_id: '', driver_id: '', notes: '' })
+const form = reactive({
+  vehicle_id: '',
+  driver_id: '',
+  departure_time: '',
+  departure_time_adjustment_reason: '',
+  notes: '',
+})
 const errors = ref({})
 const formError = ref('')
 const saving = ref(false)
@@ -38,6 +47,14 @@ const loadingOptions = ref(false)
 const vehicleItems = ref([])
 const driverItems = ref([])
 const conflicts = ref([])
+const canAdjustDepartureTime = computed(() => props.approveRequest && auth.isAdmin)
+const requestedDepartureTime = computed(() =>
+  String(props.request?.departure_time || '').slice(0, 5),
+)
+const departureTimeChanged = computed(() =>
+  Boolean(canAdjustDepartureTime.value && form.departure_time && requestedDepartureTime.value)
+  && form.departure_time !== requestedDepartureTime.value,
+)
 
 const passengerCount = computed(() =>
   props.request?.passenger_count ?? props.request?.number_of_passengers,
@@ -95,7 +112,9 @@ async function loadOptions() {
         params: {
           start_date: request.trip_date,
           end_date: request.trip_end_date || request.trip_date,
-          start_time: String(request.departure_time || '').slice(0, 5),
+          start_time: canAdjustDepartureTime.value
+            ? form.departure_time
+            : String(request.departure_time || '').slice(0, 5),
           end_time: String(request.return_time || request.estimated_return_time || '').slice(0, 5),
           trip_type: request.trip_type,
           destination: request.destination,
@@ -116,7 +135,13 @@ async function loadOptions() {
 watch(
   () => props.request,
   (request) => {
-    Object.assign(form, { vehicle_id: '', driver_id: '', notes: '' })
+    Object.assign(form, {
+      vehicle_id: '',
+      driver_id: '',
+      departure_time: String(request?.departure_time || '').slice(0, 5),
+      departure_time_adjustment_reason: '',
+      notes: '',
+    })
     errors.value = {}
     formError.value = ''
     conflicts.value = []
@@ -128,12 +153,37 @@ watch(
   },
 )
 
+watch(
+  () => form.departure_time,
+  (value, previous) => {
+    if (canAdjustDepartureTime.value && props.request && value && previous && value !== previous) {
+      errors.value = {}
+      formError.value = ''
+      if (value === requestedDepartureTime.value) {
+        form.departure_time_adjustment_reason = ''
+      }
+      loadOptions()
+    }
+  },
+)
+
 async function save() {
   errors.value = {}
   formError.value = ''
   const problems = {}
   if (!form.vehicle_id) problems.vehicle_id = 'Please select a vehicle.'
   if (!form.driver_id) problems.driver_id = 'Please select a driver.'
+  if (departureTimeChanged.value && !form.departure_time_adjustment_reason.trim()) {
+    problems.departure_time_adjustment_reason = 'Please provide a reason for changing the departure time.'
+  }
+  if (
+    departureTimeChanged.value
+    && (props.request.trip_end_date || props.request.trip_date) === props.request.trip_date
+    && props.request.estimated_return_time
+    && form.departure_time >= String(props.request.estimated_return_time).slice(0, 5)
+  ) {
+    problems.departure_time = 'Departure time must be before the estimated return time.'
+  }
 
   if (Object.keys(problems).length) {
     errors.value = problems
@@ -149,6 +199,12 @@ async function save() {
       notes: form.notes || null,
       // The backend approves the request and saves the assignment together.
       approve_request: props.approveRequest,
+      ...(departureTimeChanged.value
+        ? {
+            scheduled_departure_time: form.departure_time,
+            departure_time_adjustment_reason: form.departure_time_adjustment_reason.trim(),
+          }
+        : {}),
     })
     notifications.refresh()
     emit('done')
@@ -192,7 +248,7 @@ function closeConflict() {
         <p class="font-medium text-ink">{{ formatDateRange(request.trip_date, request.trip_end_date) }}</p>
         <p class="mt-1 text-ink-muted">
           {{ TRIP_TYPE_DESCRIPTIONS[request.trip_type] || 'Trip type not specified' }} ·
-          {{ passengerText(request.number_of_passengers) }} · Departure {{ formatTime(request.departure_time) }}
+          {{ passengerText(request.number_of_passengers) }} · Requested departure {{ formatTime(request.departure_time) }}
         </p>
       </div>
 
@@ -204,6 +260,24 @@ function closeConflict() {
           This request is already approved. Saving assigns its vehicle and driver and adds it to the trip schedule.
         </template>
       </p>
+
+      <template v-if="canAdjustDepartureTime">
+        <BaseInput
+          v-model="form.departure_time"
+          label="Confirmed departure time"
+          type="time"
+          :error="errors.scheduled_departure_time || errors.departure_time"
+          required
+        />
+        <BaseTextarea
+          v-if="departureTimeChanged"
+          v-model="form.departure_time_adjustment_reason"
+          label="Reason for changing the departure time"
+          placeholder="Why is the departure time changing?"
+          :error="errors.departure_time_adjustment_reason"
+          required
+        />
+      </template>
 
       <BaseSelect
         v-model="form.vehicle_id"
